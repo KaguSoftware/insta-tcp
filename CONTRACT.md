@@ -1,0 +1,144 @@
+# API contract
+
+The browser only talks to Next.js at `http://127.0.0.1:3210`. The route handler `web/src/app/api/[...path]/route.ts` streams `/api/*` to the worker at `http://127.0.0.1:8210/api/*`. JSON is camelCase. Times are ISO 8601 UTC strings; media positions are seconds (float).
+
+## Types
+
+```ts
+type JobStatus = "queued" | "downloading" | "transcribing" | "done" | "error" | "cancelled";
+type SourceKind = "instagram" | "file";
+
+interface Job {
+  id: string;                 // uuid4 hex
+  kind: SourceKind;
+  url: string | null;         // normalised Instagram URL, null for files
+  itemIndex: number | null;   // 1-based position when a carousel has several videos
+  itemCount: number | null;
+  status: JobStatus;
+  progress: number | null;    // 0..1 within the current status, null when unknown
+  title: string | null;       // short label: first caption line or file name
+  author: string | null;
+  caption: string | null;
+  duration: number | null;
+  hasThumbnail: boolean;
+  hasAudio: boolean;          // audio kept on disk and playable
+  language: string | null;    // ISO 639-1 code detected by Whisper
+  device: "cuda" | "cpu" | null;
+  translation: "none" | "queued" | "running" | "done" | "error"; // "none" also when language is "en"
+  translationProgress: number | null;
+  error: ApiError | null;     // set when status or translation is "error"
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Word { start: number; end: number; text: string }
+interface Segment { id: number; start: number; end: number; text: string; words: Word[] } // words is [] for translations
+interface Transcript { jobId: string; language: string | null; original: Segment[]; english: Segment[] | null }
+interface ApiError { code: ErrorCode; message: string; hint: string }
+```
+
+An empty `original` array on a `done` job means no speech was found. That is a result, not an error.
+
+## Endpoints
+
+| Method and path | Body | Success |
+|---|---|---|
+| `GET /api/health` | | `{ ok, version, ytDlpVersion, model: { transcribe: ModelState, translate: ModelState } }` |
+| `GET /api/jobs?q=&limit=50&offset=0` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, caption, author, title |
+| `POST /api/jobs` | `{ urls: string[] }` (1 to 50) | 201 `{ created: Job[], rejected: { url, error: ApiError }[] }` |
+| `POST /api/jobs/upload` | multipart, field `files` (repeatable) | 201, same shape; `rejected[].url` is the file name |
+| `GET /api/jobs/{id}` | | `Job` |
+| `GET /api/jobs/{id}/transcript` | | `Transcript`; 409 `not_ready` before `done` |
+| `POST /api/jobs/{id}/cancel` | | `Job` |
+| `POST /api/jobs/{id}/retry` | | `Job` |
+| `POST /api/jobs/{id}/translate` | | `Job`; 409 `not_ready` unless `done` |
+| `DELETE /api/jobs/{id}` | | 204; hides the job, files are purged after 30 s |
+| `POST /api/jobs/{id}/restore` | | `Job`; undoes a delete inside that window, else 404 |
+| `GET /api/jobs/{id}/audio` | | audio file, supports Range (206) |
+| `GET /api/jobs/{id}/thumbnail` | | image, or 404 |
+| `GET /api/jobs/{id}/export?format=txt\|srt&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt |
+| `GET /api/events` | | SSE stream |
+
+`ModelState = "missing" | "downloading" | "ready"`.
+
+Errors return `{ error: ApiError }` with a 4xx or 5xx status.
+
+A repeated URL creates a new job. A carousel starts as one job; when it resolves to several videos the first keeps the id and siblings are added, which arrive as `job` events.
+
+## Server-sent events
+
+Each message is `event: <name>` plus a JSON `data:` line.
+
+| Event | Data |
+|---|---|
+| `snapshot` | `{ jobs: Job[], model }`, sent first on every connection: active jobs plus the 50 newest |
+| `job` | `Job`, on every change; progress limited to about 5 per second per job |
+| `segment` | `{ jobId, lang: "original" \| "english", segment: Segment }`, live as each line is recognised |
+| `removed` | `{ id }` |
+| `model` | `{ name: "transcribe" \| "translate", state: ModelState, progress: number \| null }` |
+
+A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot`.
+
+## Error codes
+
+| Code | When |
+|---|---|
+| `invalid_url` | not a link, or not an https Instagram link |
+| `unsupported_url` | Instagram, but a story, profile or other page without a post |
+| `image_only` | the post has no video |
+| `no_audio` | the video has no audio track |
+| `private_or_removed` | private, deleted or not visible logged out |
+| `rate_limited` | Instagram is throttling or asking for a login |
+| `extractor_outdated` | yt-dlp could not read the page; updating may help |
+| `network` | no connection or timeout |
+| `unsupported_file` | ffprobe finds no audio in an uploaded file, or it is not media |
+| `file_too_large` | upload over 2 GB |
+| `model_download_failed` | speech model could not be fetched |
+| `transcription_failed` | the engine failed on GPU and CPU |
+| `not_found`, `not_ready`, `bad_request`, `forbidden`, `internal` | generic |
+
+`message` says what happened, `hint` says what to do next. Both are plain sentences shown as is.
+
+## Security
+
+- `Host` must be `127.0.0.1` or `localhost` with the expected port, in both Next.js (`proxy.ts`) and the worker. Otherwise 403.
+- Every non-GET request needs the header `X-Insa: 1`. If `Origin` is present it must be `http://127.0.0.1:3210` or `http://localhost:3210`. `Sec-Fetch-Site: cross-site` is refused.
+- The route handler forwards `X-Insa` and `Origin` unchanged and sets the worker's own `Host`.
+- No CORS headers anywhere.
+
+## Worker modules
+
+`media` functions do no database work; `queue` calls them.
+
+```python
+# app/errors.py   (shared, written with this contract)
+class AppError(Exception): code, message, hint, status
+
+# app/download.py
+@dataclass class MediaItem: source_id, index, count, title, author, caption, duration, audio_path, thumbnail_path
+def normalise_url(raw: str) -> str                                  # raises AppError; no network
+def fetch(url: str, dest: Path, on_progress: Callable[[float | None], None], cancelled: Callable[[], bool]) -> list[MediaItem]
+def probe_upload(path: Path, original_name: str) -> MediaItem       # raises AppError
+
+# app/transcribe.py  runs the model in a child process
+def run(audio: Path, task: Literal["transcribe", "translate"], language: str | None,
+        on_segment: Callable[[Segment], None], on_progress: Callable[[float], None],
+        on_info: Callable[[str, str], None],                        # language, device
+        cancelled: Callable[[], bool]) -> list[Segment]
+
+# app/models.py
+def state(name) -> ModelState
+def ensure(name, on_progress) -> Path                               # downloads once, then offline
+
+# app/export.py
+def to_txt(segments, timestamps: bool) -> str
+def to_srt(segments) -> str
+```
+
+A cancelled call raises `app.errors.Cancelled`.
+
+## Storage
+
+`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. Media lives in `data/media/<job id>/`, models in `models/<name>/`.
+
+On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.

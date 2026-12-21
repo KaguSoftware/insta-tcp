@@ -1,0 +1,109 @@
+// Mirrors CONTRACT.md. Change the contract first, then this file.
+export type JobStatus =
+  | "queued"
+  | "downloading"
+  | "transcribing"
+  | "done"
+  | "error"
+  | "cancelled";
+export type SourceKind = "instagram" | "file";
+export type TranslationStatus = "none" | "queued" | "running" | "done" | "error";
+export type TranscriptLang = "original" | "english";
+export type ModelState = "missing" | "downloading" | "ready";
+export type ModelName = "transcribe" | "translate";
+
+export type ErrorCode =
+  | "invalid_url"
+  | "unsupported_url"
+  | "image_only"
+  | "no_audio"
+  | "private_or_removed"
+  | "rate_limited"
+  | "extractor_outdated"
+  | "network"
+  | "unsupported_file"
+  | "file_too_large"
+  | "model_download_failed"
+  | "transcription_failed"
+  | "not_found"
+  | "not_ready"
+  | "bad_request"
+  | "forbidden"
+  | "internal";
+
+export interface ApiError {
+  code: ErrorCode;
+  message: string;
+  hint: string;
+}
+
+export interface Job {
+  id: string;
+  kind: SourceKind;
+  url: string | null;
+  itemIndex: number | null;
+  itemCount: number | null;
+  status: JobStatus;
+  progress: number | null;
+  title: string | null;
+  author: string | null;
+  caption: string | null;
+  duration: number | null;
+  hasThumbnail: boolean;
+  hasAudio: boolean;
+  language: string | null;
+  device: "cuda" | "cpu" | null;
+  translation: TranslationStatus;
+  translationProgress: number | null;
+  error: ApiError | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Word {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface Segment {
+  id: number;
+  start: number;
+  end: number;
+  text: string;
+  words: Word[];
+}
+
+export interface Transcript {
+  jobId: string;
+  language: string | null;
+  original: Segment[];
+  english: Segment[] | null;
+}
+
+export interface CreateResult {
+  created: Job[];
+  rejected: { url: string; error: ApiError }[];
+}
+
+export interface JobList {
+  jobs: Job[];
+  total: number;
+}
+
+export type ModelStates = Record<ModelName, ModelState>;
+
+export interface Health {
+  ok: boolean;
+  version: string;
+  ytDlpVersion: string;
+  model: ModelStates;
+}
+
+export interface ServerEvents {
+  snapshot: { jobs: Job[]; model: ModelStates };
+  job: Job;
+  segment: { jobId: string; lang: TranscriptLang; segment: Segment };
+  removed: { id: string };
+  model: { name: ModelName; state: ModelState; progress: number | null };
+}

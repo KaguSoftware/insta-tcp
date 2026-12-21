@@ -1,0 +1,21 @@
+[project]
+name = "insa-url-worker"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "av<19",
+    "ctranslate2==4.9.4",
+    "fastapi==0.168.4",
+    "faster-whisper==1.2.1",
+    "nvidia-cublas-cu12==12.9.2.10",
+    "python-multipart>=0.0.37",
+    "uvicorn==0.58.0",
+    "yt-dlp[curl-cffi,default]==2026.12.12",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

@@ -1,0 +1,167 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Palette. Components use the semantic names, never raw hex. */
+:root {
+  color-scheme: light;
+  --sky: #dcebff; /* page ground */
+  --sky-deep: #c5dbfb; /* wells, tracks, hover on sky */
+  --paper: #ffffff; /* balloons and reading surface */
+  --paper-dim: #f1f6ff; /* quiet fill on paper */
+  --ink: #1d2250; /* text */
+  --ink-soft: #4b5285; /* secondary text */
+  --outline: #1d2250; /* drawn 2px line */
+  --hairline: #b9c9ea; /* quiet separators */
+  --cobalt: #3557ff; /* primary action fill */
+  --cobalt-press: #2743d6;
+  --on-cobalt: #ffffff;
+  --link: #2743d6; /* cobalt used as text */
+  --sun: #ffc93c;
+  --on-sun: #1d2250;
+  --bubblegum: #ff6fa3;
+  --danger: #a81650; /* error text */
+  --danger-wash: #ffe3ed;
+  --focus: #3557ff;
+  --scrim: rgb(29 34 80 / 0.42);
+  --glass: rgb(255 255 255 / 0.74);
+  --lift: 0 1px 2px rgb(29 34 80 / 0.1), 0 10px 28px rgb(29 34 80 / 0.14);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sky: #12163a;
+  --sky-deep: #232a61;
+  --paper: #1c2150;
+  --paper-dim: #252b62;
+  --ink: #eef2ff;
+  --ink-soft: #b3bdea;
+  --outline: #c9d2ff;
+  --hairline: #3a4283;
+  --cobalt: #4562ff;
+  --cobalt-press: #3557ff;
+  --on-cobalt: #ffffff;
+  --link: #a3b3ff;
+  --sun: #ffc93c;
+  --on-sun: #1d2250;
+  --bubblegum: #ff6fa3;
+  --danger: #ffa3c4;
+  --danger-wash: #47204a;
+  --focus: #ffc93c;
+  --scrim: rgb(6 8 26 / 0.62);
+  --glass: rgb(28 33 80 / 0.76);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.38);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ink-soft: var(--ink);
+    --hairline: var(--outline);
+    --glass: var(--paper);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--paper);
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-sky: var(--sky);
+  --color-sky-deep: var(--sky-deep);
+  --color-paper: var(--paper);
+  --color-paper-dim: var(--paper-dim);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-outline: var(--outline);
+  --color-hairline: var(--hairline);
+  --color-cobalt: var(--cobalt);
+  --color-cobalt-press: var(--cobalt-press);
+  --color-on-cobalt: var(--on-cobalt);
+  --color-link: var(--link);
+  --color-sun: var(--sun);
+  --color-on-sun: var(--on-sun);
+  --color-bubblegum: var(--bubblegum);
+  --color-danger: var(--danger);
+  --color-danger-wash: var(--danger-wash);
+  --color-focus: var(--focus);
+  --color-scrim: var(--scrim);
+  --color-glass: var(--glass);
+
+  --font-display: var(--font-display-ext), var(--font-display-latin), system-ui, sans-serif;
+  --font-body: var(--font-body-ext), var(--font-body-latin), system-ui, sans-serif;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.4;
+  --text-xl: 1.5625rem;
+  --text-xl--line-height: 1.2;
+  --text-2xl: 2.125rem;
+  --text-2xl--line-height: 1.1;
+  --text-3xl: 2.875rem;
+  --text-3xl--line-height: 1.02;
+
+  /* Radius follows role: small control, balloon, sheet. */
+  --radius-chip: 0.625rem;
+  --radius-control: 0.875rem;
+  --radius-balloon: 1.5rem;
+  --radius-sheet: 2rem;
+
+  --shadow-lift: var(--lift);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+    background: var(--sky);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: var(--sky);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: var(--text-base);
+    line-height: 1.6;
+    font-synthesis: none;
+    accent-color: var(--cobalt);
+    caret-color: var(--cobalt);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: var(--sun);
+    color: var(--on-sun);
+  }
+
+  ::placeholder {
+    color: var(--ink-soft);
+    opacity: 1;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  button {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+}
