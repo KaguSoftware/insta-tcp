@@ -1,7 +1,7 @@
 # Removes insa-url from the folder this script is in. Asks before deleting transcripts.
 [CmdletBinding()]
 param(
-    [string]$InstallDir = $PSScriptRoot,
+    [string]$InstallDir = '',   # the folder this script is in
     [switch]$Quiet,        # no questions; transcripts are kept unless -RemoveData is given
     [switch]$RemoveData,
     [string]$RegistryName = 'insa-url',
@@ -9,6 +9,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell does not know $PSScriptRoot yet while it reads the defaults above.
+if (-not $InstallDir) { $InstallDir = $PSScriptRoot }
 $system = Join-Path $env:SystemRoot 'System32'
 . (Join-Path $PSScriptRoot 'ui.ps1')
 

@@ -51,7 +51,14 @@ jobs:
       # The worker tests make their own clips with ffmpeg.
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
-        run: command -v ffmpeg || brew install ffmpeg
+        # Homebrew has no ready-made ffmpeg for Intel Macs any more and compiles it for ages.
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          uv run --no-project --with imageio-ffmpeg==0.8.2 python -c \
+            'import imageio_ffmpeg, shutil, sys; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), sys.argv[1])' \
+            "$RUNNER_TEMP/ffmpeg/ffmpeg"
+          echo "$RUNNER_TEMP/ffmpeg" >>"$GITHUB_PATH"
+          "$RUNNER_TEMP/ffmpeg/ffmpeg" -version
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
         shell: powershell
