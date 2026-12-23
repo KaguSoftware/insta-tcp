@@ -18,7 +18,39 @@ insa-url turns Instagram videos, and audio or video files you already have, into
 - Keeps every transcript in a library in the sidebar, grouped by date, and searches titles, authors, captions and text.
 - Dark, light or system theme, five text sizes, and times beside each sentence if you want them.
 
-<!-- Downloads: add the section for the Windows and macOS installers here once they are published. -->
+<!-- Downloads: ready to show once a release is published. Until then the links lead nowhere,
+     so keep this commented out. Then remove this note and the closing marker, and change
+     "developed and tested on Windows 11" below to say that Macs work too.
+
+## Download
+
+You do not need Git, Node.js or Python for these. Allow 7 GB of free disk space.
+
+### On a Mac
+
+You need macOS 14 or newer on Apple silicon (M1 and later), or macOS 13.5 or newer on an Intel Mac. Open **Terminal**, paste this line and press Return:
+
+```
+curl -fsSL https://github.com/KaguSoftware/insta-tcp/releases/latest/download/install.sh | bash
+```
+
+It asks for no password. insa-url opens by itself when it is done, and is in the **Applications** folder inside your home folder from then on. Quit it from the Dock to stop it. The first transcript takes longer, because the speech model (1.6 GB) is downloaded then.
+
+Transcription on a Mac uses the processor, not the graphics chip.
+
+To update, run the same line again. Your transcripts stay. To remove insa-url, run this; it asks whether to delete your transcripts too:
+
+```
+bash "$HOME/Library/Application Support/insa-url/uninstall.sh"
+```
+
+### On Windows
+
+Download [insa-url-windows.exe](https://github.com/KaguSoftware/insta-tcp/releases/latest/download/insa-url-windows.exe) and open it. It needs no administrator rights. Windows may warn that it does not know the publisher, because the file is not signed: choose **More info**, then **Run anyway**.
+
+insa-url is then in the Start menu. Close its window to stop it. To update, download and open the newest file. To remove it, choose **Uninstall insa-url** in the Start menu.
+
+-->
 
 ## Requirements
 
