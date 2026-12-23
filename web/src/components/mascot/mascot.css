@@ -45,6 +45,14 @@
   transform: translate(3px, 3px);
 }
 
+/* While it watches the pointer it does not also look at the field.
+   :where keeps this weak enough that the fetching and error looks below still win. */
+@media (prefers-reduced-motion: no-preference) {
+  .cat[data-attentive]:where([data-gaze]) .cat-look {
+    transform: none;
+  }
+}
+
 .cat[data-state="fetching"] .cat-look {
   transform: translate(4px, 5px);
 }

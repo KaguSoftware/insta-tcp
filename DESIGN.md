@@ -43,7 +43,7 @@ Animation is part of the design. Each one explains a change; together they feel 
 - **Lists:** adding, deleting and undoing make the other rows slide to their new place.
 - **Controls:** press on pointer-down; Copy's icon draws into a check; play and pause morph; segmented controls slide their marker; the spoken sentence's mark glides from line to line.
 - **Panels:** sidebar, drawer, menus, dialogs and player come from where they live and leave the same way.
-- **The cat** is the only thing that bounces.
+- **The cat** is the only thing that bounces. Its eyes, and those of the head beside the name, follow the mouse. They stay still for touch and with reduced motion.
 Nothing loops except the cat, nothing plays on load, and nothing delays an action. Reduced motion turns movement into short fades.
 
 ## Phone access

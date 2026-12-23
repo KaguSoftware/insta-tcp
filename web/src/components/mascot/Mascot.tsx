@@ -1,4 +1,7 @@
+"use client";
+
 import "./mascot.css";
+import { useGaze } from "./useGaze";
 
 export type MascotState = "idle" | "fetching" | "listening" | "done" | "error" | "asleep";
 
@@ -28,8 +31,10 @@ export function Mascot({
   className = "",
   label,
 }: MascotProps) {
+  const gaze = useGaze();
   return (
     <svg
+      ref={gaze}
       viewBox="0 0 120 92"
       width={size}
       height={(size * 92) / 120}
@@ -46,9 +51,11 @@ export function Mascot({
         <path className="cat-ear cat-ear-r" d="M87 50C86.3 43 85.3 37 84.3 32C83.2 26 78 25 74 29L57 45Z" />
         <path d="M22 92C14 92 12 84 12 72C12 62 12.5 52 13.4 45C25 37.5 74 37.5 85.8 45C86.6 48 87.2 50 88 52C104 55 112 67 112 80C112 88 107 92 99 92Z" />
         <g className="cat-look">
-          <g className="cat-lid cat-open" fill="var(--mascot-eye)">
-            <ellipse cx="37" cy="60" rx="4.3" ry="6.4" />
-            <ellipse cx="61" cy="60" rx={state === "error" ? 3.2 : 4.3} ry={state === "error" ? 3.6 : 6.4} />
+          <g className="cat-gaze">
+            <g className="cat-lid cat-open" fill="var(--mascot-eye)">
+              <ellipse cx="37" cy="60" rx="4.3" ry="6.4" />
+              <ellipse cx="61" cy="60" rx={state === "error" ? 3.2 : 4.3} ry={state === "error" ? 3.6 : 6.4} />
+            </g>
           </g>
           <g fill="none" stroke="var(--mascot-eye)" strokeWidth="3.6" strokeLinecap="round">
             <path className="cat-shut" d="M32 60q5 4 10 0M56 60q5 4 10 0" />
