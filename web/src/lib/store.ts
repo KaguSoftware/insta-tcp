@@ -1,0 +1,207 @@
+// What the server has told us, kept outside React. One event stream feeds it.
+import type { Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang } from "./types";
+
+export interface Model {
+  state: ModelState;
+  progress: number | null;
+}
+
+export interface State {
+  /** True once a snapshot has arrived. */
+  ready: boolean;
+  /** Set only after the stream has been down for a few seconds. */
+  lost: boolean;
+  jobs: Readonly<Record<string, Job>>;
+  /** Deleted here, waiting out the undo window. */
+  hidden: ReadonlySet<string>;
+  model: Readonly<Record<ModelName, Model>>;
+  /** Lines heard so far, by `${jobId}:${lang}`. */
+  live: Readonly<Record<string, readonly Segment[]>>;
+  /** What is typed in the home field. */
+  draft: string;
+  /** The line under the field. */
+  notice: string | null;
+  /** Files on their way to the worker. */
+  adding: number;
+  /** Library search text, shared by the sidebar and the drawer. */
+  query: string;
+  /** The library drawer, below 1024px. */
+  drawer: boolean;
+  /** Which of the app's own dialogs is open. */
+  panel: "shortcuts" | "phone" | null;
+  /** Whether phone access can be managed from here: only on the PC itself. */
+  remote: "unknown" | "yes" | "no";
+}
+
+const unknown: Model = { state: "ready", progress: null };
+
+export const initial: State = {
+  ready: false,
+  lost: false,
+  jobs: {},
+  hidden: new Set(),
+  model: { transcribe: unknown, translate: unknown },
+  live: {},
+  draft: "",
+  notice: null,
+  adding: 0,
+  query: "",
+  drawer: false,
+  panel: null,
+  remote: "unknown",
+};
+
+let state = initial;
+const listeners = new Set<() => void>();
+
+export const getState = () => state;
+export const getServerState = () => initial;
+
+export function set(next: Partial<State> | ((s: State) => State)) {
+  const value = typeof next === "function" ? next(state) : { ...state, ...next };
+  if (value === state) return;
+  state = value;
+  for (const listener of listeners) listener();
+}
+
+export function subscribe(listener: () => void) {
+  listeners.add(listener);
+  connect();
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Rows shown before the server has answered. Their ids are only ours. */
+export const SENDING = "sending-";
+export const isSending = (job: Job) => job.id.startsWith(SENDING);
+
+/** What names a post, however its address was written. Null for anything else. */
+export function shortcode(url: string | null): string | null {
+  return url?.match(/instagram\.com\/(?:[\w.]+\/)?(?:reels?|p|tv)\/([\w-]+)/i)?.[1] ?? null;
+}
+
+export const liveKey = (jobId: string, lang: TranscriptLang) => `${jobId}:${lang}`;
+
+function without<T>(record: Readonly<Record<string, T>>, ...keys: string[]) {
+  if (!keys.some((key) => key in record)) return record;
+  const copy = { ...record };
+  for (const key of keys) delete copy[key];
+  return copy;
+}
+
+/** Adds or updates a job. An older copy never replaces a newer one. */
+export function withJob(s: State, job: Job): State {
+  const old = s.jobs[job.id];
+  if (old && old.updatedAt > job.updatedAt) return s;
+  let live = s.live;
+  // A run that starts over, or a translation asked for again, is heard afresh.
+  if (job.status === "queued" || (job.status === "downloading" && old?.status !== "downloading")) {
+    live = without(live, liveKey(job.id, "original"), liveKey(job.id, "english"));
+  } else if (job.translation === "queued" && old?.translation !== "queued") {
+    live = without(live, liveKey(job.id, "english"));
+  }
+  let jobs = s.jobs;
+  // The real job can arrive on the stream before the request returns.
+  if (!old) {
+    const code = shortcode(job.url);
+    const stand = code && Object.values(jobs).find((j) => isSending(j) && shortcode(j.url) === code);
+    if (stand) jobs = without(jobs, stand.id);
+  }
+  return { ...s, live, jobs: { ...jobs, [job.id]: job } };
+}
+
+export function withEvent<K extends keyof ServerEvents>(s: State, name: K, data: ServerEvents[K]): State {
+  switch (name) {
+    case "snapshot": {
+      const { jobs, model, live } = data as ServerEvents["snapshot"];
+      return {
+        ...s,
+        ready: true,
+        lost: false,
+        // What is still on its way out stays on screen through a reconnect.
+        jobs: Object.fromEntries([...Object.values(s.jobs).filter(isSending), ...jobs].map((job) => [job.id, job])),
+        model: {
+          transcribe: { state: model.transcribe, progress: null },
+          translate: { state: model.translate, progress: null },
+        },
+        live: live ? { ...s.live, [liveKey(live.jobId, live.lang)]: live.segments } : s.live,
+      };
+    }
+    case "job":
+      return withJob(s, data as Job);
+    case "segment": {
+      const { jobId, lang, segment } = data as ServerEvents["segment"];
+      const key = liveKey(jobId, lang);
+      const lines = s.live[key] ?? [];
+      // An id at or below the last one means the run started over on the CPU.
+      const last = lines.at(-1);
+      const next = last && last.id >= segment.id ? [...lines.filter((line) => line.id < segment.id), segment] : [...lines, segment];
+      return { ...s, live: { ...s.live, [key]: next } };
+    }
+    case "removed": {
+      const { id } = data as ServerEvents["removed"];
+      return {
+        ...s,
+        jobs: without(s.jobs, id),
+        live: without(s.live, liveKey(id, "original"), liveKey(id, "english")),
+      };
+    }
+    case "model": {
+      const { name: which, state: value, progress } = data as ServerEvents["model"];
+      return { ...s, model: { ...s.model, [which]: { state: value, progress } } };
+    }
+    default:
+      return s;
+  }
+}
+
+export function upsert(...jobs: Job[]) {
+  set((s) => jobs.reduce(withJob, s));
+}
+
+export function hide(id: string, hidden: boolean) {
+  set((s) => {
+    const next = new Set(s.hidden);
+    if (hidden) next.add(id);
+    else next.delete(id);
+    return { ...s, hidden: next };
+  });
+}
+
+/** Newest first, carousel items in order. */
+export function newestFirst(a: Job, b: Job): number {
+  return b.createdAt.localeCompare(a.createdAt) || (a.itemIndex ?? 0) - (b.itemIndex ?? 0);
+}
+
+let source: EventSource | null = null;
+let attempts = 0;
+let lostTimer: ReturnType<typeof setTimeout> | undefined;
+
+const EVENTS = ["snapshot", "job", "segment", "removed", "model"] as const;
+
+function connect() {
+  if (source || typeof EventSource === "undefined") return;
+  source = new EventSource("/api/events");
+  lostTimer ??= setTimeout(() => set({ lost: true }), 3000);
+  source.onopen = () => {
+    attempts = 0;
+    clearTimeout(lostTimer);
+    lostTimer = undefined;
+    set({ lost: false });
+  };
+  for (const name of EVENTS) {
+    source.addEventListener(name, (event) => {
+      set((s) => withEvent(s, name, JSON.parse((event as MessageEvent<string>).data)));
+    });
+  }
+  source.onerror = () => {
+    source?.close();
+    lostTimer ??= setTimeout(() => set({ lost: true }), 3000);
+    // Stays non-null while waiting, so subscribers do not open a second one.
+    setTimeout(() => {
+      source = null;
+      connect();
+    }, Math.min(8000, 500 * 2 ** attempts++));
+  };
+}

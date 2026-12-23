@@ -1,0 +1,80 @@
+/* The frame. Docked things measure themselves against these two:
+   --sidebar, the width taken on the left, and --topbar, the height taken at the top. */
+:root {
+  --sidebar: 0px;
+  --topbar: calc(3.5rem + 1px + env(safe-area-inset-top));
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --sidebar: 17rem;
+    --topbar: 0px;
+  }
+
+  /* Set before first paint by the script in the layout, so nothing jumps. */
+  :root[data-side="rail"] {
+    --sidebar: 4.5rem;
+  }
+
+  .frame {
+    display: grid;
+    grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  }
+
+  .side-full,
+  .side-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--ground);
+  }
+
+  .side-full {
+    width: calc(17rem - 1px);
+  }
+
+  .side-rail {
+    width: calc(4.5rem - 1px);
+  }
+
+  .side-rail,
+  :root[data-side="rail"] .side-full {
+    visibility: hidden;
+    opacity: 0;
+    transform: translateX(-1rem);
+    pointer-events: none;
+  }
+
+  :root[data-side="rail"] .side-rail {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* Where you are: the marked fill and a short bar at the leading edge. */
+.here:is([aria-current="page"], [data-here]) {
+  background: var(--mark);
+  color: var(--text);
+}
+
+.here:is([aria-current="page"], [data-here])::before {
+  content: "";
+  position: absolute;
+  left: var(--here-at, 0);
+  top: 50%;
+  width: 0.1875rem;
+  height: 1.25rem;
+  translate: 0 -50%;
+  border-radius: 999px;
+  background: var(--text);
+}
+
+/* In the top bar the fill is enough: a bar beside the button would read as a text cursor. */
+.here.here-flat::before {
+  content: none;
+}
+
+html {
+  scroll-padding-top: var(--topbar);
+}

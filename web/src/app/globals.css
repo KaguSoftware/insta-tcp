@@ -2,68 +2,67 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Palette. Components use the semantic names, never raw hex. */
-:root {
-  color-scheme: light;
-  --sky: #dcebff; /* page ground */
-  --sky-deep: #c5dbfb; /* wells, tracks, hover on sky */
-  --paper: #ffffff; /* balloons and reading surface */
-  --paper-dim: #f1f6ff; /* quiet fill on paper */
-  --ink: #1d2250; /* text */
-  --ink-soft: #4b5285; /* secondary text */
-  --outline: #1d2250; /* drawn 2px line */
-  --hairline: #b9c9ea; /* quiet separators */
-  --cobalt: #3557ff; /* primary action fill */
-  --cobalt-press: #2743d6;
-  --on-cobalt: #ffffff;
-  --link: #2743d6; /* cobalt used as text */
-  --sun: #ffc93c;
-  --on-sun: #1d2250;
-  --bubblegum: #ff6fa3;
-  --danger: #a81650; /* error text */
-  --danger-wash: #ffe3ed;
-  --focus: #3557ff;
-  --scrim: rgb(29 34 80 / 0.42);
-  --glass: rgb(255 255 255 / 0.74);
-  --lift: 0 1px 2px rgb(29 34 80 / 0.1), 0 10px 28px rgb(29 34 80 / 0.14);
+/* Persian and Arabic in a system face that was drawn for them, at its normal weight. */
+@font-face {
+  font-family: "insa-arabic";
+  src: local("Segoe UI"), local("Tahoma");
+  font-weight: 100 900;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFF;
 }
 
+/* Neutral by design: the mascot is the only character on the page. */
+:root {
+  color-scheme: light;
+  --ground: #f7f7f5; /* the page */
+  --surface: #ffffff; /* the field, menus, player */
+  --fill: #ecece8; /* quiet fills, hover, tracks */
+  --text: #1f1f1d;
+  --muted: #696964;
+  --line: #e2e2dd; /* the only separator */
+  --action: #1f1f1d; /* the one filled button */
+  --on-action: #ffffff;
+  --mark: #e5e5de; /* the sentence being spoken */
+  --mascot: #1f1f1d;
+  --mascot-eye: #ffffff;
+  --danger: #a8281e;
+  --focus: #1f1f1d;
+  --scrim: rgb(31 31 29 / 0.28);
+  --glass: rgb(255 255 255 / 0.8);
+  --lift: 0 1px 2px rgb(31 31 29 / 0.05), 0 12px 40px rgb(31 31 29 / 0.07);
+}
+
+/* The default. An e-reader at night: dim warm greys, never pure white. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --sky: #12163a;
-  --sky-deep: #232a61;
-  --paper: #1c2150;
-  --paper-dim: #252b62;
-  --ink: #eef2ff;
-  --ink-soft: #b3bdea;
-  --outline: #c9d2ff;
-  --hairline: #3a4283;
-  --cobalt: #4562ff;
-  --cobalt-press: #3557ff;
-  --on-cobalt: #ffffff;
-  --link: #a3b3ff;
-  --sun: #ffc93c;
-  --on-sun: #1d2250;
-  --bubblegum: #ff6fa3;
-  --danger: #ffa3c4;
-  --danger-wash: #47204a;
-  --focus: #ffc93c;
-  --scrim: rgb(6 8 26 / 0.62);
-  --glass: rgb(28 33 80 / 0.76);
-  --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.38);
+  --ground: #121211;
+  --surface: #1c1c1a;
+  --fill: #272724;
+  --text: #cfcdc4;
+  --muted: #98968e;
+  --line: #2a2a27;
+  --action: #cfcdc4;
+  --on-action: #121211;
+  --mark: #33322d;
+  --mascot: #cfcdc4;
+  --mascot-eye: #121211;
+  --danger: #e79a8e;
+  --focus: #cfcdc4;
+  --scrim: rgb(0 0 0 / 0.6);
+  --glass: rgb(28 28 26 / 0.86);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 40px rgb(0 0 0 / 0.36);
 }
 
 @media (prefers-contrast: more) {
   :root {
-    --ink-soft: var(--ink);
-    --hairline: var(--outline);
-    --glass: var(--paper);
+    --muted: var(--text);
+    --line: var(--text);
+    --glass: var(--surface);
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --glass: var(--paper);
+    --glass: var(--surface);
   }
 }
 
@@ -71,29 +70,24 @@
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
-  --color-sky: var(--sky);
-  --color-sky-deep: var(--sky-deep);
-  --color-paper: var(--paper);
-  --color-paper-dim: var(--paper-dim);
-  --color-ink: var(--ink);
-  --color-ink-soft: var(--ink-soft);
-  --color-outline: var(--outline);
-  --color-hairline: var(--hairline);
-  --color-cobalt: var(--cobalt);
-  --color-cobalt-press: var(--cobalt-press);
-  --color-on-cobalt: var(--on-cobalt);
-  --color-link: var(--link);
-  --color-sun: var(--sun);
-  --color-on-sun: var(--on-sun);
-  --color-bubblegum: var(--bubblegum);
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-fill: var(--fill);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-action: var(--action);
+  --color-on-action: var(--on-action);
+  --color-mark: var(--mark);
+  --color-mascot: var(--mascot);
+  --color-mascot-eye: var(--mascot-eye);
   --color-danger: var(--danger);
-  --color-danger-wash: var(--danger-wash);
   --color-focus: var(--focus);
   --color-scrim: var(--scrim);
   --color-glass: var(--glass);
 
-  --font-display: var(--font-display-ext), var(--font-display-latin), system-ui, sans-serif;
-  --font-body: var(--font-body-ext), var(--font-body-latin), system-ui, sans-serif;
+  --font-read: "insa-arabic", var(--font-read-ext), var(--font-read-latin), Georgia, serif;
+  --font-body: "insa-arabic", var(--font-body-ext), var(--font-body-latin), system-ui, sans-serif;
 
   --text-xs: 0.8125rem;
   --text-xs--line-height: 1.4;
@@ -110,11 +104,10 @@
   --text-3xl: 2.875rem;
   --text-3xl--line-height: 1.02;
 
-  /* Radius follows role: small control, balloon, sheet. */
-  --radius-chip: 0.625rem;
-  --radius-control: 0.875rem;
-  --radius-balloon: 1.5rem;
-  --radius-sheet: 2rem;
+  --radius-chip: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-field: 1.125rem;
+  --radius-sheet: 1.5rem;
 
   --shadow-lift: var(--lift);
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
@@ -123,45 +116,136 @@
 @layer base {
   html {
     scrollbar-gutter: stable;
-    background: var(--sky);
+    background: var(--ground);
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    background: var(--sky);
-    color: var(--ink);
+    background: var(--ground);
+    color: var(--text);
     font-family: var(--font-body);
     font-size: var(--text-base);
     line-height: 1.6;
     font-synthesis: none;
-    accent-color: var(--cobalt);
-    caret-color: var(--cobalt);
+    accent-color: var(--text);
+    caret-color: var(--text);
   }
 
   h1,
   h2,
   h3 {
-    font-family: var(--font-display);
+    font-weight: 650;
+    letter-spacing: -0.02em;
     text-wrap: balance;
   }
 
   ::selection {
-    background: var(--sun);
-    color: var(--on-sun);
+    background: var(--text);
+    color: var(--ground);
   }
 
   ::placeholder {
-    color: var(--ink-soft);
+    color: var(--muted);
     opacity: 1;
   }
 
   :focus-visible {
-    outline: 3px solid var(--focus);
-    outline-offset: 3px;
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 
   button {
     cursor: pointer;
     touch-action: manipulation;
+  }
+}
+
+/* Live words settle like ink: only the newest ones, and only their opacity. */
+.ink {
+  animation: ink 0.7s ease-out both;
+}
+
+/* The toolbar's actions come in once, when a job finishes in front of you. */
+.arrive {
+  animation: arrive 0.3s var(--ease-out-soft) both;
+}
+
+/* A travelling title wraps differently at each end: it keeps its shape, and one
+   size hands over early to the other, so the words are not read twice. */
+::view-transition-old(.morph-title),
+::view-transition-new(.morph-title) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: left top;
+}
+
+::view-transition-old(.morph-title) {
+  animation: 0.09s linear both page-out;
+}
+
+::view-transition-new(.morph-title) {
+  animation: 0.14s linear 0.05s both ink;
+}
+
+/* Previous and next transcript: a short slide in that direction. One page is gone
+   before the other shows, or two walls of text read as grey mush. */
+::view-transition-old(.exit-next),
+::view-transition-old(.exit-prev) {
+  animation: 0.09s ease-out both page-out;
+}
+
+::view-transition-new(.enter-next),
+::view-transition-new(.enter-prev) {
+  animation: 0.28s var(--ease-out-soft) 0.08s both page-in;
+}
+
+::view-transition-new(.enter-next) {
+  --from: 1.25rem;
+}
+
+::view-transition-new(.enter-prev) {
+  --from: -1.25rem;
+}
+
+@keyframes ink {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--from, 0));
+  }
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ink {
+    animation-duration: 0.2s;
+  }
+
+  .arrive {
+    animation-name: ink;
+    animation-duration: 0.2s;
+  }
+
+  ::view-transition-new(.enter-next),
+  ::view-transition-new(.enter-prev) {
+    --from: 0px;
   }
 }

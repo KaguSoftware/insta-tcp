@@ -101,7 +101,11 @@ export interface Health {
 }
 
 export interface ServerEvents {
-  snapshot: { jobs: Job[]; model: ModelStates };
+  snapshot: {
+    jobs: Job[];
+    model: ModelStates;
+    live: { jobId: string; lang: TranscriptLang; segments: Segment[] } | null;
+  };
   job: Job;
   segment: { jobId: string; lang: TranscriptLang; segment: Segment };
   removed: { id: string };

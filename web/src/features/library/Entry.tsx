@@ -1,0 +1,179 @@
+"use client";
+
+import Link from "next/link";
+import { memo, useState, ViewTransition, type ReactNode, type Ref } from "react";
+import { motion, useReducedMotion, type Variants } from "motion/react";
+import { Icon } from "@/components/icons";
+import { IconButton, Menu, spring, type MenuItem } from "@/components/ui";
+import { clock, jobName, percent } from "@/lib/format";
+import { isSending, set } from "@/lib/store";
+import type { Job } from "@/lib/types";
+import { Bar } from "../shared/Bar";
+import type { Action } from "./actions";
+
+export const isRunning = (job: Job) => job.status === "queued" || job.status === "downloading" || job.status === "transcribing";
+
+export function stageName(job: Job, gettingModel: boolean): string {
+  if (job.status === "queued") return "Waiting";
+  if (gettingModel) return "Getting the speech model";
+  return `${job.status === "downloading" ? "Downloading" : "Listening"} ${percent(job.progress) ?? ""}`;
+}
+
+/** The cover, in a box that is there whether or not the picture arrives. */
+export function Cover({ job }: { job: Job }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <span aria-hidden className="relative grid h-13 w-10 shrink-0 place-items-center overflow-hidden rounded-chip bg-fill text-muted">
+      <Icon name={job.status === "error" ? "warning" : job.kind === "file" ? "volume" : "play"} size={16} />
+      {job.hasThumbnail && !broken ? (
+        // A local file from the worker; next/image would add nothing.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={`/api/jobs/${job.id}/thumbnail`}
+          alt=""
+          width={40}
+          height={52}
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="absolute inset-0 size-full object-cover"
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
+  if (isRunning(job)) return <span className="truncate">{stageName(job, gettingModel)}</span>;
+  if (job.status === "error") return <span className="text-danger">Failed</span>;
+  if (job.status === "cancelled") return <span>Cancelled</span>;
+  if (job.translation === "queued" || job.translation === "running") return <span>Translating</span>;
+  const author = job.author?.replace(/^@/, "") ?? (job.kind === "file" ? "From a file" : null);
+  return (
+    <>
+      {author ? <span className="truncate">{author}</span> : null}
+      {job.duration !== null ? <span className="shrink-0">{clock(job.duration)}</span> : null}
+    </>
+  );
+}
+
+/** Rows brought back by Undo, which arrive like new ones. */
+export const returned = new Set<string>();
+
+/** A cover or title that travels to the transcript's header and back. */
+function Travels({ name, as = "morph", when, children }: { name: string; as?: string; when: boolean; children: ReactNode }) {
+  return when ? (
+    <ViewTransition name={name} share={{ "nav-prev": "none", "nav-next": "none", default: as }} default="none">
+      {children}
+    </ViewTransition>
+  ) : (
+    children
+  );
+}
+
+// `custom` is true where rows must not move: search results, and reduced motion.
+const rows: Variants = {
+  arriving: { opacity: 0, y: -10, scale: 0.94 },
+  // An arriving row shows once the others have mostly made room, so two titles never overlap.
+  here: { opacity: 1, y: 0, scale: 1, transition: { ...spring.settle, opacity: { delay: 0.1, duration: 0.2 } } },
+  gone: ({ still, instant }: { still: boolean; instant: boolean }) =>
+    instant ? { opacity: 0, transition: { duration: 0 } } : still ? { opacity: 0, transition: { duration: 0.12 } } : { opacity: 0, x: -16 },
+};
+
+type EntryProps = {
+  ref?: Ref<HTMLLIElement>;
+  /** Its place in the list, so it is only measured when that changes. */
+  place: number;
+  /** This list is the one whose covers and titles may travel to a page. */
+  names: boolean;
+  /** Search results: replaced outright. */
+  searching?: boolean;
+  job: Job;
+  current: boolean;
+  gettingModel: boolean;
+  onAction: (job: Job, action: Action, from: HTMLElement | null) => void;
+};
+
+export const Entry = memo(function Entry({ ref, job, current, gettingModel, place, names, searching = false, onAction }: EntryProps) {
+  const reduced = useReducedMotion();
+  // The current page already has the name on its header.
+  const travels = names && !current && !isSending(job);
+  const still = searching || Boolean(reduced);
+  const custom = { still, instant: isSending(job) };
+  const [item, setItem] = useState<HTMLLIElement | null>(null);
+  const name = jobName(job);
+  const running = isRunning(job);
+  const failed = job.status === "error" || job.status === "cancelled";
+  const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
+  const menu: MenuItem[] = [
+    ...(job.status === "done" ? [{ label: "Copy text", icon: "copy" as const, onSelect: act("copy") }] : []),
+    ...(job.url ? [{ label: "Open original", icon: "link" as const, onSelect: act("open") }] : []),
+    ...(failed ? [{ label: "Retry", icon: "retry" as const, onSelect: act("retry") }] : []),
+    ...(running ? [{ label: "Cancel", icon: "stop" as const, onSelect: act("cancel") }] : []),
+    "separator",
+    { label: "Delete", icon: "trash", danger: true, onSelect: act("delete") },
+  ];
+  const title = (
+    <span dir="auto" className="line-clamp-2 text-left font-read text-sm leading-[1.3] text-text [overflow-wrap:anywhere]">
+      {name}
+    </span>
+  );
+
+  return (
+    // Every row is the same height, so a title or cover arriving moves nothing.
+    <motion.li
+      ref={(node) => {
+        setItem(node);
+        if (typeof ref === "function") return ref(node);
+        if (ref) ref.current = node;
+      }}
+      layout={still ? false : "position"}
+      layoutDependency={place}
+      variants={rows}
+      custom={custom}
+      initial={!still && (isSending(job) || returned.has(job.id)) ? "arriving" : false}
+      animate="here"
+      exit="gone"
+      transition={spring.settle}
+      onAnimationComplete={() => returned.delete(job.id)}
+      className="[contain-intrinsic-size:auto_4.75rem] [content-visibility:auto]"
+    >
+      <div
+        className={`here relative flex h-19 items-center gap-3 rounded-control py-1 pr-1 pl-2 ${current ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
+        data-here={current || undefined}
+      >
+        <Travels name={`cover-${job.id}`} when={travels}>
+          <Cover job={job} />
+        </Travels>
+        <div className="min-w-0 flex-1">
+          {isSending(job) ? (
+            <span data-row={job.id}>{title}</span>
+          ) : (
+            <Link
+              href={`/t/${job.id}`}
+              data-row={job.id}
+              aria-current={current ? "page" : undefined}
+              onClick={() => set({ drawer: false })}
+              // The whole row is the link; the more button sits above it.
+              className="block outline-none after:absolute after:inset-0 after:rounded-control focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
+            >
+              <Travels name={`title-${job.id}`} as="morph-title" when={travels}>
+                {title}
+              </Travels>
+            </Link>
+          )}
+          <p className="mt-0.5 flex min-w-0 gap-2.5 text-xs text-muted tabular-nums">
+            <Details job={job} gettingModel={gettingModel} />
+          </p>
+        </div>
+        {isSending(job) ? (
+          <span className="size-8 shrink-0 pointer-coarse:size-11" />
+        ) : (
+          <Menu trigger={<IconButton icon="more" size="sm" label={`More for ${name}`} className="relative z-10" />} items={menu} />
+        )}
+        {running ? (
+          <Bar value={job.progress ?? 0} className="absolute right-2 bottom-0.5 left-15" />
+        ) : null}
+      </div>
+    </motion.li>
+  );
+});

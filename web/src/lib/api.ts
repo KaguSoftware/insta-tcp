@@ -1,0 +1,83 @@
+import type { ApiError, CreateResult, Job, JobList, Transcript, TranscriptLang } from "./types";
+
+export class ApiFailure extends Error {
+  readonly error: ApiError;
+  constructor(error: ApiError) {
+    super(error.message);
+    this.error = error;
+  }
+}
+
+export function toApiError(cause: unknown): ApiError {
+  return cause instanceof ApiFailure
+    ? cause.error
+    : { code: "network", message: "Could not reach the app.", hint: "Check that it is still running, then try again." };
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.method && init.method !== "GET") headers.set("X-Insa", "1");
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { ...init, headers, cache: "no-store" });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+    throw new ApiFailure(toApiError(cause));
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: ApiError } | null;
+    throw new ApiFailure(body?.error ?? { code: "internal", message: "Something went wrong.", hint: "Try again." });
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method: "POST",
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+
+const job = (id: string) => `/jobs/${encodeURIComponent(id)}`;
+
+/** Phone access (CONTRACT.md). Managed from the PC only: a phone gets 403. */
+export interface Remote {
+  enabled: boolean;
+  address: string | null;
+  addresses: { address: string; label: string }[];
+  port: number;
+  devices: { id: string; name: string; pairedAt: string; lastSeenAt: string }[];
+  error: ApiError | null;
+}
+
+export const api = {
+  remote: () => request<Remote>("/remote"),
+  setRemote: (enabled: boolean, address?: string) =>
+    request<Remote>("/remote", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled, address }),
+    }),
+  pairingCode: () => post<{ url: string; expiresAt: string }>("/remote/code"),
+  removeDevice: (id: string) => request<Remote>(`/remote/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  list(q: string, offset: number, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: "50", offset: String(offset) });
+    if (q) query.set("q", q);
+    return request<JobList>(`/jobs?${query}`, { signal });
+  },
+  create: (urls: string[]) => post<CreateResult>("/jobs", { urls }),
+  upload(files: File[]) {
+    const body = new FormData();
+    for (const file of files) body.append("files", file);
+    return request<CreateResult>("/jobs/upload", { method: "POST", body });
+  },
+  get: (id: string) => request<Job>(job(id)),
+  transcript: (id: string) => request<Transcript>(`${job(id)}/transcript`),
+  cancel: (id: string) => post<Job>(`${job(id)}/cancel`),
+  retry: (id: string) => post<Job>(`${job(id)}/retry`),
+  translate: (id: string) => post<Job>(`${job(id)}/translate`),
+  remove: (id: string) => request<void>(job(id), { method: "DELETE" }),
+  restore: (id: string) => post<Job>(`${job(id)}/restore`),
+  audioUrl: (id: string) => `/api${job(id)}/audio`,
+  exportUrl: (id: string, format: "txt" | "srt", lang: TranscriptLang, times: boolean) =>
+    `/api${job(id)}/export?format=${format}&lang=${lang}&timestamps=${times ? 1 : 0}`,
+};

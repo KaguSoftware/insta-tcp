@@ -1,0 +1,55 @@
+/* Page changes. React starts these; only shared covers and titles travel. */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(*) {
+  animation-duration: 0.35s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.18s;
+}
+
+/* The sidebar's panels cross when it is toggled, never on load. Transitions, so they can turn back mid-way.
+   The one arriving is visible, and can take focus, at once; the one leaving stays until it has faded. */
+:root[data-side-moved] :is(.side-full, .side-rail) {
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    visibility 0.3s;
+}
+
+:root[data-side-moved]:not([data-side="rail"]) .side-full,
+:root[data-side-moved][data-side="rail"] .side-rail {
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    visibility 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*) {
+    animation-duration: 0s;
+  }
+
+  .side-full,
+  .side-rail {
+    transform: none !important;
+  }
+
+  :root[data-side-moved] :is(.side-full, .side-rail) {
+    transition:
+      opacity 0.12s ease,
+      visibility 0.12s;
+  }
+
+  :root[data-side-moved]:not([data-side="rail"]) .side-full,
+  :root[data-side-moved][data-side="rail"] .side-rail {
+    transition:
+      opacity 0.12s ease,
+      visibility 0s;
+  }
+}
