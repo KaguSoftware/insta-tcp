@@ -1,0 +1,184 @@
+# Tests, builds and tries out the installers. A version tag pushed by an administrator of
+# the repository also makes a draft release, which a person checks and publishes by hand.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned versions
+        id: pins
+        shell: bash
+        run: |
+          echo "node=$(jq -r .node packaging/shared/versions.json)" >>"$GITHUB_OUTPUT"
+          echo "uv=$(jq -r .uv packaging/shared/versions.json)" >>"$GITHUB_OUTPUT"
+      # Takes the pnpm version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ steps.pins.outputs.uv }}
+          enable-cache: false
+      # The worker tests make their own clips with ffmpeg.
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - run: node scripts/run.mjs install
+      # Lint, types, and the worker, web and phone gateway tests.
+      - run: node scripts/run.mjs check
+      - run: node scripts/run.mjs build
+
+  mac-build:
+    name: Build the macOS release files
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned versions
+        id: pins
+        run: echo "node=$(jq -r .node packaging/shared/versions.json)" >>"$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+      - run: /bin/bash packaging/mac/build.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-release
+          path: ${{ runner.temp }}/release/
+          retention-days: 3
+          if-no-files-found: error
+
+  mac-install:
+    name: Install test (${{ matrix.os }})
+    needs: mac-build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon and Intel. GitHub retires macos-15-intel in late 2027;
+        # macos-26-intel is the next one.
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-release
+          path: ${{ runner.temp }}/release
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ci-models
+          key: models-${{ runner.os }}-${{ hashFiles('worker/app/models.py') }}
+      - run: /bin/bash packaging/mac/ci-test.sh "$RUNNER_TEMP/release" ci-models
+
+  windows-installer:
+    name: Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned versions
+        id: pins
+        shell: bash
+        run: |
+          echo "node=$(jq -r .node packaging/shared/versions.json)" >>"$GITHUB_OUTPUT"
+          echo "uv=$(jq -r .uv packaging/shared/versions.json)" >>"$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ steps.pins.outputs.uv }}
+          enable-cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ci-models
+          key: models-${{ runner.os }}-${{ hashFiles('worker/app/models.py') }}
+      - name: Build the installer
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
+      - name: Install, transcribe, update and uninstall
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File packaging/windows/test.ps1 -Cache "$env:GITHUB_WORKSPACE\ci-models"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: packaging/out/windows/insa-url-windows.exe
+          retention-days: 3
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [checks, mac-install, windows-installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ACTOR: ${{ github.triggering_actor }}
+    steps:
+      - name: Only an administrator of the repository may release
+        run: |
+          permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission)"
+          [ "$permission" = "admin" ] || { echo "::error::Only an administrator of the repository can make a release."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: release
+      - name: Create the draft
+        working-directory: release
+        run: |
+          grep -qx "VERSION=\"${GITHUB_REF_NAME#v}\"" install.sh ||
+            { echo "::error::The tag does not match the version in package.json."; exit 1; }
+          sha256sum insa-url-windows.exe >insa-url-windows.exe.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "insa-url ${GITHUB_REF_NAME#v}" --generate-notes ./*
