@@ -149,6 +149,7 @@ The user's own phone can use the app while this PC does the work. The web server
 - **Off by default.** Turned on and off in the app; the choice is remembered. Off means nothing listens and open phone connections are cut at once.
 - **Binding:** one private IPv4 address of this PC (home Wi-Fi or Tailscale), port 3010. Never 0.0.0.0, never a public address.
 - **Only the network it was turned on for.** The router's hardware address plus the subnet are remembered (a Tailscale address counts as its own network). On another network, or one that cannot be identified, nothing listens, `error` (code `network`) says it is paused, and `PUT { enabled: true }` turns it on there.
+- **Warnings.** `warning` says why a phone will probably not get through, or should not be trusted to, on the current network: on Windows an inbound Block rule for the running Node.js on the current profile, then a Public connection profile; on macOS the application firewall when it can be read without administrator rights; then a subnet larger than /22 (likely shared). Tailscale addresses are only checked for a Block rule. It is only read, never changed, and looked up in the background: `checking` is true until the first answer for a network, and the app holds the code back that long.
 - **Pairing:** the app shows a QR code holding `http://<address>:3010/pair#<code>`. The code is random (at least 128 bits), works once, lasts 5 minutes, and stays in the fragment so it never reaches a log. The pairing page posts it and gets a session cookie: random 256-bit token, HttpOnly, SameSite=Strict, 90 days. Only a hash of the token is stored, in `data/devices.json`.
 - **Everything else needs that cookie**, pages and assets included. Without it: the pairing page or 401, with no version, titles or other hints. Failed attempts are rate limited.
 - **Checks:** the Host must be the exact address and port (this stops DNS rebinding); writes need a matching Origin and `X-Insa: 1`. The gateway then rewrites Host and Origin for 127.0.0.1:3000 and strips the cookie. Streaming, uploads and Range requests pass through unbuffered.
@@ -161,6 +162,6 @@ The user's own phone can use the app while this PC does the work. The web server
 | `POST /api/remote/code` | | `{ url, expiresAt }`; replaces any unused code |
 | `DELETE /api/remote/devices/{id}` | | `Remote`; the device is cut off at once |
 
-`Remote`: `{ enabled, address: string or null, addresses: { address, label }[], port, devices: { id, name, pairedAt, lastSeenAt }[], error: ApiError or null }`
+`Remote`: `{ enabled, address: string or null, addresses: { address, label }[], port, devices: { id, name, pairedAt, lastSeenAt }[], warning: ApiError or null, checking: boolean, error: ApiError or null }`
 
 Traffic on the home network is plain HTTP, so the app says to use it on a network you trust. Tailscale addresses are encrypted by Tailscale. Browsers do not allow clipboard reading on plain HTTP, so Paste link is hidden there and Copy uses a fallback.

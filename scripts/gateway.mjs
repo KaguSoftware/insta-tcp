@@ -12,7 +12,7 @@ import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describeAddress, isWindows, networkIdentity } from "./platform.mjs";
+import { describeAddress, isWindows, networkIdentity, networkWarning } from "./platform.mjs";
 
 const PORT = 3010;
 const COOKIE = "insa_phone";
@@ -28,6 +28,8 @@ const COOKIE_FAILURES = 30;
 // and how old that look may be before a request is no longer answered on its strength.
 const RECHECK_MS = 10_000;
 const STALE_MS = 30_000;
+// A warning older than this is looked at again when the app asks, never on a timer.
+const WARNING_MS = 15_000;
 
 // Only these are passed on. Anything a phone, or someone posing as one, adds beyond
 // them (cookies, X-Forwarded-*, Next's internal x- headers) stops here.
@@ -189,6 +191,8 @@ export function createGateway({
   port = PORT,
   addresses = listAddresses, // tests pass loopback addresses
   identify = networkIdentity, // which network an address is on
+  warn = networkWarning, // why a phone may not get through there
+  warningMs = WARNING_MS,
   recheckMs = RECHECK_MS,
   staleMs = STALE_MS,
   pollMs = 3000,
@@ -202,6 +206,7 @@ export function createGateway({
   let closed = false;
   let unsaved = false; // what is on disk is behind what is true here
   let checked = { key: "", at: 0, network: null };
+  let notice = { key: "", at: 0, value: null, pending: false, checking: false };
   let looking = false; // a fresh look asked for by a request is on its way
   let queue = Promise.resolve();
   const sockets = new Set();
@@ -492,6 +497,24 @@ export function createGateway({
     return checked.network;
   }
 
+  /**
+   * Starts looking for reasons a phone would fail, without anyone waiting for it: it
+   * takes seconds on Windows. `checking` is true until a network's first answer.
+   */
+  function lookForTrouble(maxAge) {
+    const key = JSON.stringify([state.address, checked.network]);
+    const known = notice.key === key;
+    if (known && (notice.pending || Date.now() - notice.at < maxAge)) return;
+    notice = { key, at: Date.now(), value: known ? notice.value : null, pending: true, checking: !known };
+    const mine = notice;
+    Promise.resolve()
+      .then(() => warn(state.address))
+      .catch(() => null)
+      .then((value) => {
+        if (notice === mine) notice = { ...mine, at: Date.now(), value, pending: false, checking: false };
+      });
+  }
+
   /** Makes what is listening match what the user chose. */
   async function apply(fresh = false) {
     if (closed || !state.enabled) {
@@ -522,6 +545,7 @@ export function createGateway({
         : { code: "network", message: "Phone access is paused because this network could not be identified.", hint: "Check the connection, then turn it on again." };
       return;
     }
+    lookForTrouble(Infinity); // only when the address or the network is new
     if (bound?.address === state.address) return void (error = null);
     await unlisten();
     try {
@@ -554,6 +578,8 @@ export function createGateway({
     address: state.address,
     addresses: addresses(),
     port: bound?.port ?? port,
+    warning: bound && !error ? notice.value : null,
+    checking: Boolean(bound) && !error && notice.checking,
     devices: state.devices.map(({ id, name, pairedAt, lastSeenAt }) => ({ id, name, pairedAt, lastSeenAt })),
     error:
       error ??
@@ -568,6 +594,7 @@ export function createGateway({
     return serialise(async () => {
       if (method === "GET" && path === "/remote") {
         await apply();
+        if (bound) lookForTrouble(warningMs);
         return { status: 200, body: view() };
       }
       if (method === "PUT" && path === "/remote") {
@@ -589,6 +616,8 @@ export function createGateway({
         }
         save();
         await apply();
+        // The user may just have changed something in the system's settings.
+        if (bound) lookForTrouble(0);
         return { status: 200, body: view() };
       }
       if (method === "POST" && path === "/code") {

@@ -99,6 +99,73 @@ test("no router, no answer or no such address is no identity; Tailscale is its o
   assert.equal(await platform.networkIdentity("100.101.102.103", { exec: nothing, interfaces }), "tailscale 100.101.102.103");
 });
 
+// A German Windows: the script asks for objects and enum names, so nothing translated
+// reaches the parsing.
+const windows = (category, blocks = [], mask = "255.255.255.0", address = "192.168.1.20") => ({
+  platform: "win32",
+  program: "C:\\Program Files\\nodejs\\node.exe",
+  env: { ProgramFiles: "C:\\Program Files" },
+  interfaces: { "WLAN": [{ address, netmask: mask }] },
+  exec: async (command, args) => {
+    assert.equal(command, "powershell");
+    assert.match(args.at(-1), /NetworkCategory/);
+    assert.doesNotMatch(args.at(-1), /netsh|DisplayName/);
+    return `WARNUNG: irgendwas\r\n${JSON.stringify({ category, blocks })}\r\n`;
+  },
+});
+const warned = async (options, address = "192.168.1.20") => (await platform.networkWarning(address, options))?.message ?? null;
+const node = "%programfiles%\\nodejs\\node.exe";
+
+test("Windows: a Public network is warned about, a Private one is not", async () => {
+  assert.match(await warned(windows("Public")), /probably block/);
+  assert.equal(await warned(windows("Private")), null);
+  assert.equal(await warned(windows("DomainAuthenticated")), null);
+});
+
+test("Windows: a Block rule for this node counts only on the current profile", async () => {
+  const rule = (profile, program = node) => [{ program, profile }];
+  assert.match(await warned(windows("Public", rule("Public"))), /Firewall is blocking/);
+  assert.match(await warned(windows("Private", rule("Private, Public"))), /Firewall is blocking/);
+  assert.match(await warned(windows("Private", { program: node, profile: "Any" })), /Firewall is blocking/, "a single rule");
+  assert.equal(await warned(windows("Private", rule("Public"))), null);
+  assert.equal(await warned(windows("Private", rule("Any", "C:\\other\\node.exe"))), null);
+});
+
+test("Windows: nothing readable is no warning from Windows", async () => {
+  const options = { ...windows("Public"), exec: async () => "" };
+  assert.equal(await warned(options), null);
+});
+
+test("a subnet larger than /22 looks shared, on any system", async () => {
+  assert.match(await warned(windows("Private", [], "255.255.240.0")), /shared network/);
+  assert.equal(await warned(windows("Private", [], "255.255.252.0")), null);
+  const mac = { ...windows("Private", [], "255.255.0.0"), platform: "darwin", exec: async () => "" };
+  assert.match(await warned(mac), /shared network/);
+});
+
+test("Tailscale is only warned about when the firewall itself blocks node", async () => {
+  const address = "100.101.102.103";
+  assert.equal(await warned(windows("Public", [], "255.0.0.0", address), address), null);
+  const blockedThere = windows("Public", [{ program: node, profile: "Public" }], "255.255.255.255", address);
+  assert.match(await warned(blockedThere, address), /Firewall is blocking/);
+});
+
+test("macOS: the application firewall, when it can be read", async () => {
+  const mac = (state, app) => ({
+    platform: "darwin",
+    interfaces: {},
+    program: "/usr/local/bin/node",
+    exec: async (_, args) => (args[0] === "--getglobalstate" ? state : app),
+  });
+  const on = "Firewall is enabled. (State = 1)";
+  assert.equal(await warned(mac("Firewall is disabled. (State = 0)", "")), null);
+  assert.match(await warned(mac(on, "Incoming connection to the application is blocked")), /macOS firewall/);
+  assert.equal(await warned(mac(on, "Incoming connection to the application is permitted")), null);
+  assert.equal(await warned(mac(on, "The file is not part of the firewall")), null);
+  assert.match(await warned(mac("Firewall is blocking all non-essential incoming connections. (State = 2)", "")), /macOS firewall/);
+  assert.equal(await warned(mac("", "")), null);
+});
+
 test("macOS interfaces: en and Tailscale's utun, no bridges, vmnet or other tunnels", () => {
   const v4 = (address, mac = "a4:83:e7:00:00:01") => [{ address, family: "IPv4", internal: false, mac }];
   const found = listAddresses(

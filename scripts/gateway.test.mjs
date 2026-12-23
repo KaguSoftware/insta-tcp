@@ -58,6 +58,7 @@ async function open(options = {}) {
     port: 0,
     addresses: () => LOOPBACK,
     identify: async () => "home",
+    warn: async () => null,
     pollMs: 50,
     ...options,
   });
@@ -529,6 +530,38 @@ test("an old look at the network answers nothing", async () => {
   await assert.rejects(phone.send("/pair"), "dropped while the network is looked at again");
   await new Promise((done) => setTimeout(done, 100));
   assert.equal((await phone.send("/pair")).status, 200);
+});
+
+test("a warning is looked up in the background and cached with the network", async () => {
+  const warning = { code: "network", message: "This looks like a shared network.", hint: "Use Tailscale." };
+  let answer;
+  let calls = 0;
+  const { gateway } = await open({ warn: () => (calls++, new Promise((done) => (answer = done))), warningMs: 60_000 });
+  const first = (await gateway.control("PUT", "/remote", { enabled: true })).body;
+  assert.deepEqual([first.warning, first.checking], [null, true], "the answer does not wait");
+  assert.equal(first.error, null);
+  answer(warning);
+  await new Promise((done) => setTimeout(done, 20));
+  for (let i = 0; i < 3; i++) {
+    const state = (await gateway.control("GET", "/remote")).body;
+    assert.deepEqual([state.warning, state.checking], [warning, false]);
+  }
+  await new Promise((done) => setTimeout(done, 200)); // several polls of the network
+  assert.equal(calls, 1, "not looked up again while nothing changed");
+  const off = (await gateway.control("PUT", "/remote", { enabled: false })).body;
+  assert.deepEqual([off.warning, off.checking], [null, false]);
+});
+
+test("an old warning is refreshed when asked, keeping the old one meanwhile", async () => {
+  let answer = { code: "network", message: "a", hint: "b" };
+  const { gateway } = await open({ warn: async () => answer, warningMs: 0 });
+  await gateway.control("PUT", "/remote", { enabled: true });
+  await new Promise((done) => setTimeout(done, 20));
+  answer = null; // the user has fixed it
+  const state = (await gateway.control("GET", "/remote")).body;
+  assert.deepEqual([state.warning.message, state.checking], ["a", false]);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal((await gateway.control("GET", "/remote")).body.warning, null);
 });
 
 test("only listed addresses can be chosen", async () => {

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 
 const run = (command, args) => spawnSync(command, args, { encoding: "utf8" }).stdout ?? "";
 // For the gateway, which must not stall its connections while a command runs.
-const runLater = (command, args) =>
-  new Promise((done) => execFile(command, args, { timeout: 3000, windowsHide: true }, (_, out) => done(String(out ?? ""))));
+const runLater = (command, args, timeout = 3000) =>
+  new Promise((done) => execFile(command, args, { timeout, windowsHide: true }, (_, out) => done(String(out ?? ""))));
 
 export const isWindows = (platform = process.platform) => platform === "win32";
 
@@ -179,6 +179,103 @@ export async function networkIdentity(address, { platform = process.platform, ex
     return `${mac} ${subnet.join(".")}/${mask.join(".")}`;
   }
   return null;
+}
+
+// Object properties and enum names only: everything Windows prints for people is
+// translated, these are not. Reading rules needs no administrator rights.
+const windowsScript = (address) => `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$index = (Get-NetIPAddress -IPAddress '${address}').InterfaceIndex
+$category = "$((Get-NetConnectionProfile -InterfaceIndex $index).NetworkCategory)"
+$blocks = @(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Action Block -Enabled True | ForEach-Object {
+  [pscustomobject]@{ program = "$(($_ | Get-NetFirewallApplicationFilter).Program)"; profile = "$($_.Profile)" }
+})
+ConvertTo-Json -Compress -Depth 3 ([pscustomobject]@{ category = $category; blocks = $blocks })
+`;
+
+const PROFILE_NAMES = { Public: "Public", Private: "Private", DomainAuthenticated: "Domain" };
+
+const warning = (message, hint) => ({ code: "network", message, hint });
+
+/** True when an enabled Block rule for this program covers the connection's profile. */
+function blocked(found, program, env) {
+  const plain = (path) =>
+    String(path)
+      .replace(/%([^%]+)%/g, (all, name) => env[Object.keys(env).find((k) => k.toLowerCase() === name.toLowerCase())] ?? all)
+      .replaceAll("/", "\\")
+      .toLowerCase();
+  const profile = PROFILE_NAMES[found.category];
+  if (!profile) return false;
+  return [found.blocks ?? []].flat().some((rule) => {
+    const covers = rule.profile.split(",").some((name) => ["Any", profile].includes(name.trim()));
+    return covers && plain(rule.program) === plain(program);
+  });
+}
+
+async function windowsWarning(address, tailscale, { exec, program, env }) {
+  const output = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", windowsScript(address)], 15_000);
+  let found;
+  try {
+    found = JSON.parse(output.slice(output.indexOf("{")));
+  } catch {
+    return null;
+  }
+  if (blocked(found, program, env)) {
+    return warning(
+      "Windows Firewall is blocking phones from reaching insa-url.",
+      "In Windows Security, open Firewall & network protection, then Allow an app through firewall, and allow Node.js for this kind of network." +
+        (tailscale ? "" : " If others share this network, use Tailscale instead."),
+    );
+  }
+  if (tailscale || found.category !== "Public") return null;
+  return warning(
+    "Windows will probably block your phone on this network.",
+    "If it is your home Wi-Fi, set it to Private in Windows Settings. If others share it, use Tailscale.",
+  );
+}
+
+async function macWarning(exec, program) {
+  const firewall = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+  const state = /State = (\d)/.exec(await exec(firewall, ["--getglobalstate"]))?.[1];
+  if (!state || state === "0") return null;
+  if (state !== "2") {
+    const answer = await exec(firewall, ["--getappblocked", program]);
+    if (!/\bblocked\b/i.test(answer) || /permitted|not part/i.test(answer)) return null;
+  }
+  return warning(
+    "The macOS firewall is blocking phones from reaching insa-url.",
+    "In System Settings, open Network, Firewall, Options, and allow incoming connections for node.",
+  );
+}
+
+/**
+ * Why a phone may fail to reach this address, or why it should not be used here, as an
+ * ApiError; null when nothing is known to be wrong. Only reads.
+ */
+export async function networkWarning(
+  address,
+  { platform = process.platform, exec = runLater, interfaces = networkInterfaces(), program = process.execPath, env = process.env } = {},
+) {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(address)) return null;
+  const [a, b] = address.split(".").map(Number);
+  const tailscale = a === 100 && b >= 64 && b <= 127;
+  if (isWindows(platform)) {
+    const found = await windowsWarning(address, tailscale, { exec, program, env });
+    if (found) return found;
+  }
+  if (platform === "darwin") {
+    const found = await macWarning(exec, program);
+    if (found) return found;
+  }
+  if (tailscale) return null;
+  const mask = Object.values(interfaces).flat().find((entry) => entry?.address === address)?.netmask;
+  const prefix = mask?.split(".").reduce((bits, part) => bits + Number(part).toString(2).replaceAll("0", "").length, 0);
+  if (!prefix || prefix >= 22) return null;
+  return warning(
+    "This looks like a shared network.",
+    "Others on it could read what your phone sends. Use Tailscale instead, or a network only you use.",
+  );
 }
 
 /** Ends the process groups it was told about. Used where nothing else would. */

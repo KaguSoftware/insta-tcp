@@ -9,7 +9,10 @@ import { set } from "@/lib/store";
 import { useMac } from "./shortcuts";
 import { useStore } from "./useStore";
 
-type Code = { url: string; expiresAt: string };
+type Code = { url: string; expiresAt: string; shownAt: number };
+
+/** How long a code is up with nobody pairing before help is offered. */
+const HELP_AFTER = 40_000;
 
 /** Dark on light whatever the theme, with the four-module margin scanners need. */
 function QrCode({ text }: { text: string }) {
@@ -69,7 +72,7 @@ function Panel() {
     try {
       const next = await api.pairingCode();
       setNow(Date.now());
-      setCode(next);
+      setCode({ ...next, shownAt: Date.now() });
       setProblem(null);
     } catch (cause) {
       fail(cause);
@@ -141,6 +144,11 @@ function Panel() {
   };
 
   const left = code ? Math.max(0, Math.ceil((Date.parse(code.expiresAt) - now) / 1000)) : 0;
+  // The code waits for the first look at the network, so a warning is there before anyone
+  // scans and nothing moves when it arrives.
+  const checking = Boolean(remote?.checking);
+  const stuck = Boolean(code && left && !checking && now - code.shownAt >= HELP_AFTER);
+  const tailscale = remote?.addresses.some((a) => a.address === remote.address && a.label.startsWith("Tailscale"));
   const trouble = unreachable ?? (remote?.error ? `${remote.error.message} ${remote.error.hint}` : problem);
 
   return (
@@ -184,10 +192,18 @@ function Panel() {
 
       {remote?.enabled && !remote.error ? (
         <div className="mt-4 flex flex-col items-center gap-3 text-center">
+          {remote.warning && !checking && !paired ? (
+            <div role="status" className="w-full rounded-control bg-fill px-3 py-2 text-left text-sm">
+              <p className="font-medium text-danger">{remote.warning.message}</p>
+              <p className="mt-1 text-muted">{remote.warning.hint}</p>
+            </div>
+          ) : null}
           {/* One box for every state, so nothing below it moves. */}
           <div className="grid size-52 shrink-0 place-items-center overflow-hidden rounded-control bg-fill">
             {paired ? (
               <p className="px-4 font-medium">Phone paired.</p>
+            ) : checking ? (
+              <Loader label="Checking this network" />
             ) : code && left ? (
               <QrCode text={code.url} />
             ) : code ? (
@@ -197,7 +213,7 @@ function Panel() {
             )}
           </div>
           <p className="min-h-[5lh] w-full text-sm text-muted">
-            {code && left ? (
+            {code && left && !checking ? (
               <>
                 Scan it with the phone&rsquo;s camera. It works once, for <span className="tabular-nums">{clock(left)}</span> more.
                 <span className="mt-1 block text-text [overflow-wrap:anywhere] select-all">{code.url}</span>
@@ -207,6 +223,16 @@ function Panel() {
           <Button icon="retry" onClick={() => void newCode()}>
             {paired ? "Pair another phone" : "New code"}
           </Button>
+          {/* Always takes its space, so appearing moves nothing. */}
+          <p role="status" className={`min-h-[4lh] w-full text-sm text-muted ${stuck ? "" : "invisible"}`}>
+            <span className="font-medium text-text">Phone not connecting?</span>{" "}
+            {tailscale
+              ? "Check that Tailscale is on, on both the phone and this computer."
+              : "Check that it is on the same Wi-Fi as this computer."}{" "}
+            {mac
+              ? "Then check that the macOS firewall allows incoming connections for node."
+              : "Then check that Windows lets Node.js through its firewall, with this network set to Private."}
+          </p>
         </div>
       ) : null}
 

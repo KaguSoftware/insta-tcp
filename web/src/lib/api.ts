@@ -46,6 +46,10 @@ export interface Remote {
   addresses: { address: string; label: string }[];
   port: number;
   devices: { id: string; name: string; pairedAt: string; lastSeenAt: string }[];
+  /** Why a phone will probably not get through on this network. */
+  warning: ApiError | null;
+  /** The first look for such a reason is still running. */
+  checking: boolean;
   error: ApiError | null;
 }
 
