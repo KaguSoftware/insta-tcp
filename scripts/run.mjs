@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   endTree,
+  isWindows,
+  keepTitleArgs,
   killTree as killGroup,
   needsShell,
   openCommand,
@@ -19,6 +21,7 @@ import {
   socketPath,
   stopSignals,
   venvPython,
+  windowTitle,
 } from "./platform.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -228,6 +231,9 @@ async function serve(mode, open) {
   // The environment's own interpreter rather than `uv run`: every extra process in
   // between is one that can outlive this script if it is killed outright.
   if (!bundledPython) step("Checking the worker", "uv", ["sync", "--frozen"], worker);
+  // Set here rather than only by the launcher: installing and building rename the window
+  // on the way, and Node cannot read what it was called before.
+  if (isWindows()) process.title = windowTitle;
   const python = bundledPython || venvPython(worker);
   const uvicorn = ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1"];
   uvicorn.push("--port", String(workerPort), "--timeout-graceful-shutdown", "2");
@@ -259,7 +265,7 @@ async function serve(mode, open) {
   };
   const gateway = join(root, "scripts", "gateway.mjs");
   start("phone ", process.execPath, [gateway], root, { ...channel, INSA_UPSTREAM_PORT: String(webPort) }, true);
-  start("web   ", process.execPath, [next, mode === "dev" ? "dev" : "start", "-H", "127.0.0.1", "-p", String(webPort)], web, {
+  start("web   ", process.execPath, [...keepTitleArgs(), next, mode === "dev" ? "dev" : "start", "-H", "127.0.0.1", "-p", String(webPort)], web, {
     INSA_WORKER_PORT: String(workerPort),
     INSA_DEV_PORT: String(webPort),
     ...channel,

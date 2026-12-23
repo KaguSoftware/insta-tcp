@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { listAddresses } from "./gateway.mjs";
@@ -24,6 +26,20 @@ test("browser, shell, groups and signals per system", () => {
   assert.ok(platform.ownGroup("darwin") && !platform.ownGroup("win32"));
   assert.ok(platform.stopSignals("win32").includes("SIGBREAK"));
   assert.ok(!platform.stopSignals("darwin").includes("SIGBREAK"));
+});
+
+test("on Windows the web server cannot rename the window, elsewhere it is left alone", () => {
+  assert.deepEqual(platform.keepTitleArgs("darwin"), []);
+  assert.deepEqual(platform.keepTitleArgs("linux"), []);
+  // What Next does on starting. Run for real, so a Node that stops allowing this is noticed.
+  const script = 'const before = process.title; process.title = "next-server"; process.exit(process.title === before ? 0 : 1)';
+  const result = spawnSync(process.execPath, [...platform.keepTitleArgs("win32"), "-e", script], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("the launcher gives the window the same title as the running app", () => {
+  const launcher = readFileSync(new URL("../packaging/windows/launch.cmd", import.meta.url), "utf8");
+  assert.ok(launcher.split(/\r?\n/).includes(`title ${platform.windowTitle}`));
 });
 
 test("a tree is ended with taskkill on Windows and by group elsewhere", () => {

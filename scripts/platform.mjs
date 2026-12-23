@@ -37,6 +37,18 @@ export function openCommand(url, platform = process.platform) {
 export const needsShell = (command, platform = process.platform) =>
   isWindows(platform) && (command === "pnpm" || command === "corepack");
 
+/** What the window is called while the app runs. launch.cmd starts with the same words. */
+export const windowTitle = "insa-url - close this window to stop it";
+
+/**
+ * Node arguments for a child that must not rename the window it shares with this process.
+ * Next titles its server "next-server (v…)", which on Windows retitles the console, and
+ * the window no longer says that closing it stops the app. Elsewhere a title only names
+ * the process, so nothing is added.
+ */
+export const keepTitleArgs = (platform = process.platform) =>
+  isWindows(platform) ? [`--require=${fileURLToPath(new URL("./keep-title.cjs", import.meta.url))}`] : [];
+
 /** Elsewhere children get a process group of their own, so the group can be ended. */
 export const ownGroup = (platform = process.platform) => !isWindows(platform);
 
