@@ -35,11 +35,6 @@ function Save-Picture($name) {
     $canvas = [Drawing.Graphics]::FromImage($image)
     $canvas.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
     $image.Save((Join-Path $Pictures ('{0:d2}-{1}.png' -f $script:shot, $name)))
-    # TEMPORARY: small copy in the log
-    $small = New-Object Drawing.Bitmap $image, 1024, ([int](1024 * $area.Height / $area.Width))
-    $memory = New-Object IO.MemoryStream
-    $small.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
-    Write-Host "PICTURE $name $([Convert]::ToBase64String($memory.ToArray()))"
     $canvas.Dispose()
     $image.Dispose()
 }
