@@ -217,7 +217,8 @@ describe("pairing", () => {
     assert.equal(page.status, 200);
     assert.match(page.headers["content-security-policy"], /default-src 'none'; script-src 'sha256-/);
     assert.match(page.body, /history\.replaceState/);
-    assert.doesNotMatch(page.body, /https?:\/\//);
+    // The name every SVG carries; browsers never fetch it.
+    assert.doesNotMatch(page.body.replace("http://www.w3.org/2000/svg", ""), /https?:\/\//);
   });
 });
 
