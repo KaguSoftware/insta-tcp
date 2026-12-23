@@ -1,3 +1,5 @@
+import pytest
+
 from app.engine.types import Segment, Word
 from app.export import to_srt, to_txt
 
@@ -50,3 +52,9 @@ def test_text_without_spaces_stays_that_way():
     result = cues(to_srt([Segment(0, 0, 12, "字" * 120, words)]))
     assert "".join("".join(c[2:]) for c in result) == "字" * 120
     assert " " not in "".join("".join(c[2:]) for c in result)
+
+
+@pytest.mark.parametrize("words", [[], [Word(0.0, 30.0, "Hi.")]])
+def test_a_short_cue_does_not_linger(words):
+    srt = to_srt([Segment(0, 0.0, 30.0, "Hi.", words)])
+    assert "00:00:00,000 --> 00:00:07,000" in srt

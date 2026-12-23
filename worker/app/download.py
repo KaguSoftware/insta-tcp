@@ -129,7 +129,7 @@ def fetch(
         _discard_sources(dest)
         check()
         log.warning("fetch of %s failed", url, exc_info=True)
-        raise errors_map.from_text(str(exc)) from exc
+        raise errors_map.from_exception(exc) from exc
 
     if not items:
         raise errors_map.error("no_audio")

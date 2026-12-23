@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from app.errors import AppError
 from tests.conftest import Api, wait_for
 
@@ -112,14 +114,55 @@ def test_delete_restore_and_purge(make_client, engine, tmp_path):
     assert api.client.post(f"/api/jobs/{job_id}/restore").status_code == 404
 
 
-def test_deleting_a_running_job_cancels_it(api, engine):
+@pytest.mark.parametrize("wound_down", [True, False])
+def test_delete_then_restore_of_a_running_job_is_an_undo(api, engine, wound_down):
     engine.block = True
     job_id = api.add()
     assert engine.started.wait(5)
+    queue = api.client.app.state.queue
+    # Holding the lock keeps the old run from finishing before restore arrives.
+    with queue.lock:
+        queue.delete(job_id)
+        if not wound_down:
+            assert queue.restore(job_id).status == "queued"
+    if wound_down:
+        wait_for(lambda: queue.running is None)
+        assert queue.db.row(job_id)["attempts"] == 0
+        assert api.client.post(f"/api/jobs/{job_id}/restore").status_code == 200
+    engine.block = False
+    api.until(job_id)
+
+
+def test_delete_then_restore_of_a_running_translation(api, engine):
+    job_id = api.add()
+    api.until(job_id)
+    engine.started.clear()
+    engine.block = True
+    api.client.post(f"/api/jobs/{job_id}/translate")
+    assert engine.started.wait(5)
     api.client.delete(f"/api/jobs/{job_id}")
-    wait_for(lambda: api.client.app.state.queue.running is None)
+    engine.block = False
+    api.client.post(f"/api/jobs/{job_id}/restore")
+    api.until(job_id, "translation", "done")
+
+
+def test_a_cancelled_job_stays_cancelled_after_delete_and_restore(api, engine):
+    engine.block = True
+    job_id = api.add()
+    assert engine.started.wait(5)
+    queue = api.client.app.state.queue
+    with queue.lock:
+        queue.cancel(job_id)
+        queue.delete(job_id)
+        assert queue.restore(job_id).status == "cancelled"
+
+
+def test_no_speech_has_no_language_and_is_not_translated(api, engine):
+    engine.silent = True
+    job_id = api.add()
+    assert api.until(job_id)["language"] is None
     assert (
-        api.client.post(f"/api/jobs/{job_id}/restore").json()["status"] == "cancelled"
+        api.client.post(f"/api/jobs/{job_id}/translate").json()["translation"] == "none"
     )
 
 

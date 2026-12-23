@@ -1,12 +1,15 @@
 """Offline: yt-dlp, curl and Instagram are faked; ffmpeg runs on generated clips."""
 
+import errno
+import socket
 import subprocess
+import urllib.error
 from pathlib import Path
 
 import pytest
 from yt_dlp.utils import DownloadError
 
-from app import download
+from app import download, ffmpeg
 from app.engine import errors_map, links, thumbnail
 from app.errors import AppError, Cancelled
 
@@ -286,3 +289,23 @@ def test_upload_without_audio_or_not_media(clips, tmp_path):
     playlist.write_text("#EXTM3U\n#EXTINF:1,\nother.ts\n#EXT-X-ENDLIST\n")
     for path in (junk, playlist, clips["silent"]):
         assert code_of(download.probe_upload, path, path.name) == "unsupported_file"
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (OSError(28, "No space left on device"), "internal"),
+        (PermissionError(13, "Permission denied"), "internal"),
+        (FileNotFoundError(2, "ffmpeg"), "internal"),
+        (ffmpeg.FfmpegError("ffmpeg exited with 1"), "internal"),
+        (DownloadError("unable to write data: [Errno 28] No space left"), "internal"),
+        (ConnectionResetError(), "network"),
+        (TimeoutError(), "network"),
+        (socket.gaierror(11001, "getaddrinfo failed"), "network"),
+        (OSError(errno.ENETUNREACH, "unreachable"), "network"),
+        (urllib.error.URLError("no route"), "network"),
+        (DownloadError("Unable to connect"), "network"),
+    ],
+)
+def test_local_and_network_failures(exc, code):
+    assert errors_map.from_exception(exc).code == code

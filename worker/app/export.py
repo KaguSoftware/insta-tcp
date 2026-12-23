@@ -22,7 +22,12 @@ def to_txt(segments: list[Segment], timestamps: bool) -> str:
 
 
 def to_srt(segments: list[Segment]) -> str:
-    cues = [cue for segment in segments for cue in _cues(segment) if cue[2]]
+    cues = [
+        (start, min(end, start + MAX_CUE_SECONDS), text)
+        for segment in segments
+        for start, end, text in _cues(segment)
+        if text
+    ]
     return "\n".join(
         f"{number}\n{_clock(start)} --> {_clock(max(end, start + 0.001))}\n{_wrap(text)}\n"
         for number, (start, end, text) in enumerate(cues, start=1)

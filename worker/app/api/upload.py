@@ -175,7 +175,13 @@ def admit(queue: Queue, uploads: list[Upload]) -> Created:
             result.created.append(queue.add_upload(upload.job_id, item, upload.name))
         except Exception as exc:  # noqa: BLE001 - one bad file must not sink the rest
             shutil.rmtree(upload.path.parent, ignore_errors=True)
-            if not isinstance(exc, AppError):
+            if isinstance(exc, OSError):
+                exc = AppError(
+                    "internal",
+                    "This file could not be saved or converted.",
+                    "Check that there is free disk space, then try again.",
+                )
+            elif not isinstance(exc, AppError):
                 exc = AppError(
                     "unsupported_file",
                     "This file could not be read.",

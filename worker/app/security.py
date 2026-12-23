@@ -7,7 +7,7 @@ untouched.
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
-ORIGINS = frozenset({"http://127.0.0.1:3210", "http://localhost:3210"})
+ORIGINS = frozenset({"http://127.0.0.1:3000", "http://localhost:3000"})
 
 
 class Security:
@@ -24,7 +24,7 @@ class Security:
             error = {
                 "code": "forbidden",
                 "message": "This request was blocked.",
-                "hint": "Use the app at http://127.0.0.1:3210.",
+                "hint": "Use the app at http://127.0.0.1:3000.",
             }
             return await JSONResponse({"error": error}, 403)(scope, receive, send)
         await self.app(scope, receive, send)

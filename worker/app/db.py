@@ -61,7 +61,15 @@ NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
 
 # Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
 # from i. Folding both sides lets "kirmizi" find "kırmızı" and "istanbul" find "İstanbul".
-_TURKISH_I = str.maketrans({"ı": "i", "İ": "i"})
+# Arabic keyboards type yeh and kaf differently from Persian ones; harakat and tatweel
+# are optional in writing.
+_LETTERS = str.maketrans(
+    {"ı": "i", "İ": "i", "ي": "ی", "ى": "ی", "ك": "ک", "\u0640": None, "\u0670": None}
+    | dict.fromkeys(map(chr, range(0x064B, 0x0660)))
+)
+ZWNJ = "\u200c"
+# Bump when the indexed form of text changes; open() then rebuilds the index.
+SEARCH_VERSION = 1
 
 
 def now() -> str:
@@ -69,17 +77,32 @@ def now() -> str:
 
 
 def fold(text: str | None) -> str:
-    return unicodedata.normalize("NFC", text or "").translate(_TURKISH_I)
+    return unicodedata.normalize("NFC", text or "").translate(_LETTERS)
+
+
+def index_text(text: str | None) -> str:
+    """Fold for the index, listing words written with a ZWNJ both split and joined."""
+    folded = fold(text)
+    joined = [w.replace(ZWNJ, "") for w in folded.split() if ZWNJ in w]
+    return " ".join([folded.replace(ZWNJ, " "), *joined])
+
+
+def _prefix(term: str) -> str:
+    return '"' + term.replace('"', '""') + '"*'
 
 
 def match_query(q: str) -> str | None:
     """Turn free text into an FTS5 query of quoted prefix terms, so no input is syntax."""
-    terms = [
-        t
-        for t in re.split(r"\s+", fold(q).replace("\0", " "))
-        if any(map(str.isalnum, t))
-    ]
-    return " ".join('"' + t.replace('"', '""') + '"*' for t in terms) or None
+    queries = []
+    for term in re.split(r"\s+", fold(q).replace("\0", " ")):
+        if not any(map(str.isalnum, term)):
+            continue
+        if ZWNJ in term:
+            joined, spaced = term.replace(ZWNJ, ""), term.replace(ZWNJ, " ")
+            queries.append(f"({_prefix(joined)} OR {_prefix(spaced)})")
+        else:
+            queries.append(_prefix(term))
+    return " AND ".join(queries) or None
 
 
 def to_job(row: sqlite3.Row) -> Job:
@@ -100,6 +123,11 @@ class Database:
     def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn.executescript(SCHEMA)
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] != SEARCH_VERSION:
+            with self.tx() as conn:
+                for row in conn.execute("SELECT id FROM jobs").fetchall():
+                    self.reindex(row["id"])
+                conn.execute(f"PRAGMA user_version = {SEARCH_VERSION}")
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -237,8 +265,8 @@ class Database:
             )
             conn.execute(
                 "INSERT INTO search VALUES (?, ?, ?, ?, ?)",
-                [job_id, fold(job["title"]), fold(job["author"]), fold(job["caption"]),
-                 fold("\n".join(line["text"] for line in lines))],
+                [job_id, index_text(job["title"]), index_text(job["author"]), index_text(job["caption"]),
+                 index_text("\n".join(line["text"] for line in lines))],
             )  # fmt: skip
 
     def expired(self, older_than: float) -> list[str]:

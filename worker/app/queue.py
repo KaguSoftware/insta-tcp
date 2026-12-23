@@ -307,7 +307,10 @@ class Queue:
                     "Translate it once the job is done.",
                     409,
                 )
-            if row["language"] == "en" or row["translation"] not in ("none", "error"):
+            nothing_to_do = row["language"] == "en" or not self.db.segments(
+                job_id, "original"
+            )
+            if nothing_to_do or row["translation"] not in ("none", "error"):
                 return to_job(row)
             self._queue_translation(job_id)
             job = self.publish(job_id)
@@ -321,11 +324,25 @@ class Queue:
     def delete(self, job_id: str) -> None:
         with self.lock:
             row = self.require(job_id)
-            # A queued job stays queued so that restoring it puts it back in line.
             if self.running and self.running.job_id == job_id:
-                self._cancel(row)
+                self._set_aside(row)
             self.db.update(job_id, deleted_at=time.time())
             self.hub.publish("removed", {"id": job_id})
+
+    def _set_aside(self, row) -> None:
+        """Stop a running job but leave it in line, so that restore is a true undo."""
+        self.running.cancel.set()
+        attempts = max(row["attempts"] - 1, 0)
+        # A job the user had already cancelled has neither state and stays cancelled.
+        if row["status"] in ("downloading", "transcribing"):
+            self.db.update(row["id"], status="queued", progress=None, attempts=attempts)
+        elif row["translation"] == "running":
+            self.db.update(
+                row["id"],
+                translation="queued",
+                translation_progress=None,
+                attempts=attempts,
+            )
 
     def restore(self, job_id: str) -> Job:
         with self.lock:
@@ -614,9 +631,12 @@ class Queue:
                 raise Cancelled
             with self.db.tx():
                 self.db.replace_segments(token.job_id, "original", segments)
+                # A language guessed from silence or music means nothing.
+                silent = {} if segments else {"language": None}
                 self.db.update(
-                    token.job_id, status="done", progress=None, error=None, attempts=0
-                )
+                    token.job_id, status="done", progress=None, error=None, attempts=0,
+                    **silent,
+                )  # fmt: skip
             self.publish(token.job_id)
 
     def _translate(self, token: Token) -> None:

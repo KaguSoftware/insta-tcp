@@ -1,5 +1,9 @@
-from urllib.parse import quote
+import re
+from urllib.parse import quote, unquote
 
+import pytest
+
+from app.api.media import disposition
 from tests.conftest import AUDIO
 
 
@@ -105,3 +109,35 @@ def test_listing_pages_newest_first(api):
     body = api.client.get("/api/jobs?limit=2").json()
     assert body["total"] == 3
     assert [j["id"] for j in body["jobs"]] == ids[::-1][:2]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "a\uff02\uff1b filename\uff1d\uff02evil.exe",
+        "x\uff0a\uff1dUTF-8''evil.exe",
+        "gpj.\u202eexe. . ",
+        "...",
+        None,
+    ],
+)
+def test_export_name_cannot_inject_parameters(title):
+    header = disposition(title, ".txt")
+    match = re.fullmatch(
+        r'attachment; filename="([A-Za-z0-9 ._()-]+)"; '
+        r"filename\*=UTF-8''([A-Za-z0-9_.~%-]+)",
+        header,
+    )
+    assert match, header
+    for name in (match[1], unquote(match[2])):
+        assert name.endswith(".txt") and not name.startswith((".", " "))
+        assert "\u202e" not in name
+
+
+def test_upload_disk_error_is_internal(client, engine):
+    def full(path, name):
+        raise OSError(28, "No space left on device")
+
+    engine.probe_upload = full
+    body = client.post("/api/jobs/upload", files=[("files", ("a.mp3", b"x"))]).json()
+    assert body["rejected"][0]["error"]["code"] == "internal"

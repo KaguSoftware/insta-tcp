@@ -1,6 +1,6 @@
 # API contract
 
-The browser only talks to Next.js at `http://127.0.0.1:3210`. The route handler `web/src/app/api/[...path]/route.ts` streams `/api/*` to the worker at `http://127.0.0.1:8210/api/*`. JSON is camelCase. Times are ISO 8601 UTC strings; media positions are seconds (float).
+The browser only talks to Next.js at `http://127.0.0.1:3000`. The route handler `web/src/app/api/[...path]/route.ts` streams `/api/*` to the worker at `http://127.0.0.1:8210/api/*`. JSON is camelCase. Times are ISO 8601 UTC strings; media positions are seconds (float).
 
 ## Types
 
@@ -102,7 +102,7 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 ## Security
 
 - `Host` must be `127.0.0.1` or `localhost` with the expected port, in both Next.js (`proxy.ts`) and the worker. Otherwise 403.
-- Every non-GET request needs the header `X-Insa: 1`. If `Origin` is present it must be `http://127.0.0.1:3210` or `http://localhost:3210`. `Sec-Fetch-Site: cross-site` is refused.
+- Every non-GET request needs the header `X-Insa: 1`. If `Origin` is present it must be `http://127.0.0.1:3000` or `http://localhost:3000`. `Sec-Fetch-Site: cross-site` is refused.
 - The route handler forwards `X-Insa` and `Origin` unchanged and sets the worker's own `Host`.
 - No CORS headers anywhere.
 

@@ -112,13 +112,18 @@ def thumbnail(job_id: JobId, queue: QueueDep) -> Response:
 
 
 def disposition(title: str | None, suffix: str) -> str:
-    name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", title or "")
-    name = " ".join(name.encode("utf-8", "ignore").decode().split())[:80].strip(" .")
-    name = name or "transcript"
+    # Normalise before filtering: NFKD turns fullwidth quotes and semicolons into the
+    # ASCII ones that would end the parameter.
+    name = unicodedata.normalize("NFKC", title or "")
+    # Control and format characters include the bidi overrides that disguise extensions.
+    name = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in name)
+    name = re.sub(r'[<>:"/\\|?*]+', " ", name)
+    name = " ".join(name.split())[:80].strip(" .") or "transcript"
     plain = unicodedata.normalize("NFKD", name.replace("ı", "i"))
-    plain = " ".join(plain.encode("ascii", "ignore").decode().split()).strip(" .")
+    plain = re.sub(r"[^A-Za-z0-9 ._()-]", "", plain)
+    plain = " ".join(plain.split()).strip(" .") or "transcript"
     return (
-        f'attachment; filename="{plain or "transcript"}{suffix}"; '
+        f'attachment; filename="{plain}{suffix}"; '
         f"filename*=UTF-8''{quote(name + suffix, safe='')}"
     )
 

@@ -1,10 +1,38 @@
 """yt-dlp speaks in raw text; users get the contract's codes and plain sentences."""
 
+import errno
 import re
+import socket
+import ssl
+import urllib.error
 
+from curl_cffi import requests
+
+from .. import ffmpeg
 from ..errors import AppError
 
+NETWORK_ERRORS = (
+    ConnectionError,
+    TimeoutError,
+    socket.gaierror,
+    socket.herror,
+    ssl.SSLError,
+    urllib.error.URLError,
+    requests.RequestsError,
+)
+NETWORK_ERRNOS = {
+    errno.ENETDOWN,
+    errno.ENETUNREACH,
+    errno.ENETRESET,
+    errno.EHOSTUNREACH,
+}
+
 MESSAGES = {
+    "internal": (
+        "The video could not be saved or converted on this computer.",
+        "Check that there is free disk space, then retry.",
+        500,
+    ),
     "private_or_removed": (
         "Instagram would not show this post.",
         (
@@ -46,6 +74,15 @@ MESSAGES = {
 
 # Checked in order: the login-page message also mentions logging in.
 PATTERNS = (
+    # yt-dlp reports a failed write as its own download error.
+    (
+        "internal",
+        (
+            r"no space left|not enough space|disk full|unable to write|"
+            r"unable to open for writing|unable to rename|permission denied|"
+            r"\[Errno (13|28)\]|\[WinError (5|32|112)\]"
+        ),
+    ),
     (
         "rate_limited",
         r"redirected to the login page|rate.?limit|\b429\b|HTTP Error 401",
@@ -79,3 +116,16 @@ def from_text(text: str) -> AppError:
         if re.search(pattern, text, re.IGNORECASE):
             return error(code)
     return error("extractor_outdated")
+
+
+def from_exception(exc: Exception) -> AppError:
+    if isinstance(exc, ffmpeg.FfmpegError):
+        return error("internal")
+    if isinstance(exc, OSError):
+        network = (
+            isinstance(exc, NETWORK_ERRORS)
+            or exc.errno in NETWORK_ERRNOS
+            or 10000 <= (getattr(exc, "winerror", None) or 0) < 12000  # Winsock
+        )
+        return error("network" if network else "internal")
+    return from_text(str(exc))

@@ -50,6 +50,7 @@ class FakeEngine:
         self.language = "tr"
         self.fail: Exception | None = None
         self.block = False
+        self.silent = False
         self.go = threading.Event()
         self.started = threading.Event()
         self.models = {"transcribe": "ready", "translate": "ready"}
@@ -94,7 +95,7 @@ class FakeEngine:
                 raise Cancelled
         if self.fail:
             raise self.fail
-        return [segment]
+        return [] if self.silent else [segment]
 
     def model_state(self, name):
         return self.models[name]
