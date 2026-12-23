@@ -1,7 +1,7 @@
 import pytest
 
 from app.engine.types import Segment, Word
-from app.export import to_srt, to_txt
+from app.export import slides_txt, to_srt, to_txt
 
 
 def test_txt_with_and_without_timestamps():
@@ -58,3 +58,12 @@ def test_text_without_spaces_stays_that_way():
 def test_a_short_cue_does_not_linger(words):
     srt = to_srt([Segment(0, 0.0, 30.0, "Hi.", words)])
     assert "00:00:00,000 --> 00:00:07,000" in srt
+
+
+def test_slides_txt():
+    slides = [
+        Segment(0, 0, 0, "One\n\nTwo"),
+        Segment(1, 0, 0, ""),
+        Segment(2, 0, 0, "Üç"),
+    ]
+    assert slides_txt(slides) == "Slide 1\nOne\n\nTwo\n\nSlide 2\n\nSlide 3\nÜç\n"

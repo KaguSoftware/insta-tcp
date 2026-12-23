@@ -25,6 +25,7 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
   const rows: Job[] = items.map((item) => ({
     ...item,
     id: `${SENDING}${++sent}`,
+    slides: null,
     itemIndex: null,
     itemCount: null,
     status: "queued",
@@ -98,7 +99,7 @@ export async function pasteLink(): Promise<boolean> {
   }
   const links = instagramLinks(text);
   if (!links.length) {
-    set({ notice: "There is no Instagram link in the clipboard. Copy a reel's link first." });
+    set({ notice: "There is no Instagram link in the clipboard. Copy a post's link first." });
     return false;
   }
   set({ draft: links.join("\n"), notice: null });

@@ -6,6 +6,7 @@ import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Icon } from "@/components/icons";
 import { IconButton, Menu, spring, type MenuItem } from "@/components/ui";
 import { clock, jobName, percent } from "@/lib/format";
+import { slideCount } from "@/lib/slides";
 import { isSending, set } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { Bar } from "../shared/Bar";
@@ -15,8 +16,10 @@ export const isRunning = (job: Job) => job.status === "queued" || job.status ===
 
 export function stageName(job: Job, gettingModel: boolean): string {
   if (job.status === "queued") return "Waiting";
-  if (gettingModel) return "Getting the speech model";
-  return `${job.status === "downloading" ? "Downloading" : "Listening"} ${percent(job.progress) ?? ""}`;
+  // Slides are read with a model that comes with the app.
+  if (gettingModel && !job.slides) return "Getting the speech model";
+  const stage = job.status === "downloading" ? (job.slides ? "Getting the slides" : "Downloading") : job.slides ? "Reading" : "Listening";
+  return `${stage} ${percent(job.progress) ?? ""}`;
 }
 
 /** The cover, in a box that is there whether or not the picture arrives. */
@@ -24,7 +27,7 @@ export function Cover({ job }: { job: Job }) {
   const [broken, setBroken] = useState(false);
   return (
     <span aria-hidden className="relative grid h-13 w-10 shrink-0 place-items-center overflow-hidden rounded-chip bg-fill text-muted">
-      <Icon name={job.status === "error" ? "warning" : job.kind === "file" ? "volume" : "play"} size={16} />
+      <Icon name={job.status === "error" ? "warning" : job.slides ? "images" : job.kind === "file" ? "volume" : "play"} size={16} />
       {job.hasThumbnail && !broken ? (
         // A local file from the worker; next/image would add nothing.
         // eslint-disable-next-line @next/next/no-img-element
@@ -51,6 +54,7 @@ function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
   return (
     <>
       {author ? <span className="truncate">{author}</span> : null}
+      {job.slides ? <span className="shrink-0">{slideCount(job.slides)}</span> : null}
       {job.duration !== null ? <span className="shrink-0">{clock(job.duration)}</span> : null}
     </>
   );

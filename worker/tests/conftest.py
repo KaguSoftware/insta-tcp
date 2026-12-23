@@ -3,7 +3,7 @@
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -30,6 +30,7 @@ class Item:
     duration: float | None
     audio_path: Path | None
     thumbnail_path: Path | None
+    slides: list = field(default_factory=list)
 
 
 @dataclass
@@ -43,7 +44,10 @@ class Seg:
 
 class FakeEngine:
     def __init__(self):
-        self.items = 1
+        self.items = 1  # videos
+        self.pictures = 0
+        self.words = ["First slide", "", "Third slide"]
+        self.reads = 0
         self.fetches = 0
         self.title = "Kırmızı Şapka café"
         self.text = "Merhaba dünya"
@@ -64,13 +68,22 @@ class FakeEngine:
         self.fetches += 1
         on_progress(0.5)
         items = []
-        for index in range(1, self.items + 1):
+        count = self.items + bool(self.pictures)
+        if self.pictures:
+            slides = [dest / f"slide-{n}.jpg" for n in range(1, self.pictures + 1)]
+            for number, path in enumerate(slides, start=1):
+                path.write_bytes(f"picture {number}".encode())
+            items.append(
+                Item("p", 1, count, self.title, "ayşe", "caption", None, None,
+                     slides[0], slides)
+            )  # fmt: skip
+        for index in range(len(items) + 1, count + 1):
             audio = dest / f"{index}.m4a"
             audio.write_bytes(AUDIO)
             thumb = dest / f"{index}.jpg"
             thumb.write_bytes(b"jpg")
             items.append(
-                Item(str(index), index, self.items, self.title, "ayşe", "caption", 3.0,
+                Item(str(index), index, count, self.title, "ayşe", "caption", 3.0,
                      audio, thumb)
             )  # fmt: skip
         return items
@@ -96,6 +109,26 @@ class FakeEngine:
         if self.fail:
             raise self.fail
         return [] if self.silent else [segment]
+
+    def read_slides(self, pictures, on_segment, on_progress, cancelled):
+        assert all(path.is_file() for path in pictures)
+        self.reads += 1
+        segments = []
+        for number in range(len(pictures)):
+            text = self.words[number % len(self.words)]
+            segments.append(Seg(number, 0.0, 0.0, text, []))
+            on_segment(segments[-1])
+            on_progress((number + 1) / len(pictures))
+            self.started.set()
+            while self.block and not self.go.wait(0.01):
+                if cancelled():
+                    raise Cancelled
+        if self.fail:
+            raise self.fail
+        return segments
+
+    def slides_txt(self, segments):
+        return "".join(f"Slide {s.id + 1}\n{s.text}\n" for s in segments)
 
     def model_state(self, name):
         return self.models[name]

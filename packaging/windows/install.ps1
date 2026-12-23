@@ -127,7 +127,7 @@ try {
     Say 'Checking...'
     $env:PYTHONPATH = Join-Path $new 'worker'
     $env:PYTHONDONTWRITEBYTECODE = '1'
-    $check = @('-c', 'import app.main, faster_whisper, ctranslate2, av, yt_dlp')
+    $check = @('-c', 'import app.main, app.slides, faster_whisper, ctranslate2, av, rapidocr, yt_dlp')
     if (Invoke-Tool (Join-Path $venv 'Scripts\python.exe') $check $log) {
         throw 'The installed files did not pass the check. Run setup again.'
     }

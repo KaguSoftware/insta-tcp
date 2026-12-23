@@ -48,8 +48,8 @@ MESSAGES = {
         429,
     ),
     "image_only": (
-        "This post has no video.",
-        "Only posts and reels with video can be transcribed.",
+        "This post has no video or picture that can be used.",
+        "Paste the link of a reel, or of a post with pictures or videos.",
         422,
     ),
     "no_audio": (

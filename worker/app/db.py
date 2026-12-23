@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     attempts INTEGER NOT NULL DEFAULT 0,
     deleted_at REAL,
     audio_file TEXT,
-    thumbnail_file TEXT
+    thumbnail_file TEXT,
+    slides INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_newest ON jobs (created_at DESC);
 CREATE TABLE IF NOT EXISTS segments (
@@ -58,6 +59,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (
 
 ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running'))"
 NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
+
+# Columns that databases made by an older version do not have yet.
+ADDED_COLUMNS = {"slides": "INTEGER"}
 
 # Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
 # from i. Folding both sides lets "kirmizi" find "kırmızı" and "istanbul" find "İstanbul".
@@ -123,11 +127,19 @@ class Database:
     def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn.executescript(SCHEMA)
+        self._add_missing_columns()
         if self.conn.execute("PRAGMA user_version").fetchone()[0] != SEARCH_VERSION:
             with self.tx() as conn:
                 for row in conn.execute("SELECT id FROM jobs").fetchall():
                     self.reindex(row["id"])
                 conn.execute(f"PRAGMA user_version = {SEARCH_VERSION}")
+
+    def _add_missing_columns(self) -> None:
+        with self.tx() as conn:
+            present = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+            for name, kind in ADDED_COLUMNS.items():
+                if name not in present:
+                    conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
 
     @property
     def conn(self) -> sqlite3.Connection:

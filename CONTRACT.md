@@ -12,7 +12,8 @@ interface Job {
   id: string;                 // uuid4 hex
   kind: SourceKind;
   url: string | null;         // normalised Instagram URL, null for files
-  itemIndex: number | null;   // 1-based position when a carousel has several videos
+  slides: number | null;      // how many pictures, for a job made of pictures; null for sound
+  itemIndex: number | null;   // 1-based position when a post became several jobs
   itemCount: number | null;
   status: JobStatus;
   progress: number | null;    // 0..1 within the current status, null when unknown
@@ -39,6 +40,8 @@ interface ApiError { code: ErrorCode; message: string; hint: string }
 
 An empty `original` array on a `done` job means no speech was found. That is a result, not an error.
 
+**Slides.** The pictures of a post become one job with `slides` set. Its text is read from the pictures on this computer. `original` then holds exactly one segment per slide, in order: `id` is the slide number minus one, `start` and `end` are 0, `words` is `[]`, and `text` is what the slide says, paragraphs separated by a blank line, or `""` for a slide without text. `transcribing` means the slides are being read. `duration`, `language` and `device` are null, `hasAudio` is false, and there is no translation: `translate` returns the job unchanged.
+
 ## Endpoints
 
 | Method and path | Body | Success |
@@ -56,14 +59,15 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 | `POST /api/jobs/{id}/restore` | | `Job`; undoes a delete inside that window, else 404 |
 | `GET /api/jobs/{id}/audio` | | audio file, supports Range (206) |
 | `GET /api/jobs/{id}/thumbnail` | | image, or 404 |
-| `GET /api/jobs/{id}/export?format=txt\|srt&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt |
+| `GET /api/jobs/{id}/slides/{n}` | | slide `n` (from 1) as a JPEG, or 404 |
+| `GET /api/jobs/{id}/export?format=txt\|srt\|zip&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt. Slides: `txt` and `zip` (`slide-01.jpg`, ..., and `text.txt`), `srt` is a 400. `zip` is a 400 for anything else |
 | `GET /api/events` | | SSE stream |
 
 `ModelState = "missing" | "downloading" | "ready"`.
 
 Errors return `{ error: ApiError }` with a 4xx or 5xx status.
 
-A repeated URL creates a new job. A carousel starts as one job; when it resolves to several videos the first keeps the id and siblings are added, which arrive as `job` events.
+A repeated URL creates a new job. A post starts as one job. Its pictures become one slides job and each video with sound a job of its own. When that makes several, the slides come first, the first keeps the id and siblings are added, which arrive as `job` events. In a post that also has pictures, a video without sound counts as a picture: its cover.
 
 ## Server-sent events
 
@@ -85,7 +89,7 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 |---|---|
 | `invalid_url` | not a link, or not an https Instagram link |
 | `unsupported_url` | Instagram, but a story, profile or other page without a post |
-| `image_only` | the post has no video |
+| `image_only` | the post has neither a video nor a picture that could be used |
 | `no_audio` | the video has no audio track |
 | `private_or_removed` | private, deleted or not visible logged out |
 | `rate_limited` | Instagram is throttling or asking for a login |
@@ -115,7 +119,8 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 class AppError(Exception): code, message, hint, status
 
 # app/download.py
-@dataclass class MediaItem: source_id, index, count, title, author, caption, duration, audio_path, thumbnail_path
+@dataclass class MediaItem: source_id, index, count, title, author, caption, duration, audio_path, thumbnail_path, slides
+                                                                    # slides: list[Path], [] for sound; audio_path is None for slides
 def normalise_url(raw: str) -> str                                  # raises AppError; no network
 def fetch(url: str, dest: Path, on_progress: Callable[[float | None], None], cancelled: Callable[[], bool]) -> list[MediaItem]
 def probe_upload(path: Path, original_name: str) -> MediaItem       # raises AppError
@@ -126,6 +131,11 @@ def run(audio: Path, task: Literal["transcribe", "translate"], language: str | N
         on_info: Callable[[str, str], None],                        # language, device
         cancelled: Callable[[], bool]) -> list[Segment]
 
+# app/slides.py  reads text from pictures on the processor, offline; the model is part of the package
+def run(pictures: list[Path], on_segment: Callable[[Segment], None], on_progress: Callable[[float], None],
+        cancelled: Callable[[], bool]) -> list[Segment]             # one per picture
+def release() -> None
+
 # app/models.py
 def state(name) -> ModelState
 def ensure(name, on_progress) -> Path                               # downloads once, then offline
@@ -133,13 +143,14 @@ def ensure(name, on_progress) -> Path                               # downloads 
 # app/export.py
 def to_txt(segments, timestamps: bool) -> str
 def to_srt(segments) -> str
+def slides_txt(segments) -> str                                     # each slide under a line "Slide n"
 ```
 
 A cancelled call raises `app.errors.Cancelled`.
 
 ## Storage
 
-`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. Media lives in `data/media/<job id>/`, models in `models/<name>/`.
+`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
 
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
 

@@ -29,3 +29,54 @@ export async function copyText(text: string | Promise<string>): Promise<void> {
   }
   select(await text);
 }
+
+/** False on a plain-HTTP page: there is no ClipboardItem, and nothing may be awaited after the click. */
+export const canAwaitCopy = () => window.isSecureContext && Boolean(navigator.clipboard) && typeof ClipboardItem !== "undefined";
+
+/** Both kinds through the copy event, for where there is no ClipboardItem. */
+function both(html: string, text: string) {
+  let taken = false;
+  const put = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.clipboardData.setData("text/html", html);
+    e.clipboardData.setData("text/plain", text);
+    taken = true;
+  };
+  document.addEventListener("copy", put, true);
+  try {
+    select(text);
+  } finally {
+    document.removeEventListener("copy", put, true);
+  }
+  if (!taken) throw new Error("The browser refused to copy.");
+}
+
+/**
+ * Formatted and plain words in one item. "text" means only the plain words got
+ * through. A rejected `html` promise is thrown on, so nothing claims success.
+ */
+export async function copyRich(html: string | Promise<string>, text: string): Promise<"all" | "text"> {
+  if (canAwaitCopy()) {
+    const formatted = Promise.resolve(html).then((h) => new Blob([h], { type: "text/html" }));
+    formatted.catch(() => {});
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/html": formatted, "text/plain": new Blob([text], { type: "text/plain" }) }),
+      ]);
+      return "all";
+    } catch {
+      // Refused: the old way below may still work.
+    }
+  }
+  // Without an await first when the markup is ready, or the click's permission is gone.
+  const ready = typeof html === "string" ? html : await html;
+  try {
+    both(ready, text);
+    return "all";
+  } catch {
+    await copyText(text);
+    return "text";
+  }
+}

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useToast } from "@/components/ui";
 import { api, toApiError } from "@/lib/api";
 import { plainText, toParagraphs, toSentences } from "@/lib/format";
+import { slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { copyText } from "../transcript/clipboard";
@@ -17,8 +18,9 @@ const put = (job: Job) => set((s) => ({ ...s, jobs: { ...s.jobs, [job.id]: job }
 
 const row = (root: ParentNode, id: string) => root.querySelector<HTMLElement>(`[data-row="${id}"]`);
 
-async function text(id: string): Promise<string> {
+async function text({ id, slides }: Job): Promise<string> {
   const { original } = await api.transcript(id);
+  if (slides) return slidesText(original);
   return plainText(toParagraphs(toSentences(original)), false);
 }
 
@@ -46,9 +48,9 @@ export function useJobActions() {
 
       if (action === "copy") {
         try {
-          const words = text(job.id);
+          const words = text(job);
           await copyText(words);
-          toast({ title: (await words) ? "Copied" : "There is no speech to copy." });
+          toast({ title: (await words) ? "Copied" : job.slides ? "There is no text to copy." : "There is no speech to copy." });
         } catch {
           toast({ title: "Could not copy.", description: "Open the transcript and copy it from there.", tone: "danger" });
         }

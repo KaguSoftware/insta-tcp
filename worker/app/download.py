@@ -1,10 +1,12 @@
-"""Get the audio of an Instagram post, or of a file the user dropped in."""
+"""Get the audio and pictures of an Instagram post, or of a file the user dropped in."""
 
 import logging
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from curl_cffi import requests
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import YoutubeDLError
 
@@ -18,6 +20,8 @@ __all__ = ["MediaItem", "fetch", "normalise_url", "probe_upload"]
 
 TITLE_LENGTH = 80
 MAX_UPLOAD = 2 * 1024**3
+PICTURE_TRIES = 3
+RETRY_PAUSE = 1.0  # seconds, longer after each failure
 
 log = logging.getLogger(__name__)
 
@@ -25,14 +29,15 @@ log = logging.getLogger(__name__)
 @dataclass
 class MediaItem:
     source_id: str
-    index: int  # 1-based among the videos of the post
+    index: int  # 1-based among the items made from the post
     count: int
     title: str | None
     author: str | None
     caption: str | None
     duration: float | None
-    audio_path: Path
+    audio_path: Path | None  # None for slides
     thumbnail_path: Path | None
+    slides: list[Path] = field(default_factory=list)  # empty for sound
 
 
 class _Log:
@@ -71,6 +76,8 @@ def _options(dest: Path, hook) -> dict:
         "retries": 3,
         "fragment_retries": 3,
         "extractor_retries": 2,
+        # Without this a post that is one picture fails as having no video.
+        "ignore_no_formats_error": True,
         "progress_hooks": [hook],
     }
 
@@ -104,24 +111,40 @@ def fetch(
     on_progress(None)
     try:
         with YoutubeDL(_options(dest, hook)) as ydl:
-            # Unprocessed, so that image slides can be dropped before yt-dlp
-            # fails the whole carousel over them.
+            # Unprocessed, so that we decide what to do with each picture and video
+            # before yt-dlp fails a whole carousel over one of them.
             post = ydl.extract_info(url, download=False, process=False)
+            # Only for reading the post: a video that cannot be had must still fail.
+            ydl.params["ignore_no_formats_error"] = False
             check()
             entries = (
                 list(post["entries"]) if post.get("_type") == "playlist" else [post]
             )
-            videos = [e for e in entries if e.get("formats")]
-            if not videos:
-                raise errors_map.error("image_only")
-            position["count"] = len(videos)
-            items = []
-            for number, entry in enumerate(videos):
+            pictured = any(not e.get("formats") and _cover(e) for e in entries)
+            if not pictured:
+                entries = [e for e in entries if e.get("formats")]
+                if not entries:
+                    raise errors_map.error("image_only")
+            position["count"] = len(entries)
+            items: list[MediaItem] = []
+            slides: list[Path] = []
+            videos = 0
+            for number, entry in enumerate(entries):
                 position["item"] = number
-                item = _fetch_video(ydl, url, post, entry, dest, number + 1)
-                check()
-                if item:
-                    items.append(item)
+                if entry.get("formats"):
+                    videos += 1
+                    item = _fetch_video(ydl, url, post, entry, dest, videos)
+                    check()
+                    if item:
+                        items.append(item)
+                        continue
+                    if not pictured:
+                        continue
+                # A picture, or a silent video among pictures: its cover.
+                slides.append(_fetch_slide(_cover(entry), dest, len(slides) + 1, check))
+                on_progress((number + 1) / len(entries))
+            if slides:
+                items.insert(0, _slides_item(post, entries[0], slides))
     except (Cancelled, AppError):
         _discard_sources(dest)
         raise
@@ -140,14 +163,75 @@ def fetch(
 
 
 def _discard_sources(dest: Path) -> None:
-    for leftover in dest.glob("source-*"):
-        leftover.unlink(missing_ok=True)
+    for pattern in ("source-*", "slide-*"):
+        for leftover in dest.glob(pattern):
+            leftover.unlink(missing_ok=True)
+
+
+def _cover(entry: dict) -> str | None:
+    """The largest picture of an entry: the picture itself, or a video's cover."""
+    covers = entry.get("thumbnails") or []
+    return covers[-1].get("url") if covers else entry.get("thumbnail")
+
+
+def _fetch_slide(url: str | None, dest: Path, number: int, check) -> Path:
+    """Fetch one picture. A slide is never silently left out: this raises instead."""
+    target = dest / f"slide-{number}.jpg"
+    for attempt in range(1, PICTURE_TRIES + 1):
+        try:
+            return thumbnail.fetch(url, target, thumbnail.MAX_SLIDE_BYTES, check)
+        except (thumbnail.Unusable, requests.RequestsError, ffmpeg.FfmpegError) as exc:
+            log.warning("slide %d, try %d failed: %s", number, attempt, exc)
+            if attempt == PICTURE_TRIES:
+                raise _slide_error(exc, number) from exc
+        for _ in range(int(attempt * RETRY_PAUSE * 10)):
+            check()
+            time.sleep(0.1)
+    raise AssertionError("unreachable")
+
+
+def _slide_error(exc: Exception, number: int) -> AppError:
+    message = f"Picture {number} of this post could not be saved."
+    if isinstance(exc, ffmpeg.FfmpegError):
+        return AppError(
+            "internal", message, "Retry. If it fails again, restart the app."
+        )
+    if isinstance(exc, thumbnail.Unusable):
+        if exc.status == 429:
+            code = "rate_limited"
+        elif exc.status and exc.status >= 500:
+            code = "network"
+        else:
+            code = "extractor_outdated"
+    else:
+        code = "network"
+    mapped = errors_map.error(code)
+    return AppError(mapped.code, message, mapped.hint, mapped.status)
+
+
+def _author(post: dict, entry: dict) -> str | None:
+    return entry.get("channel") or post.get("channel") or entry.get("uploader")
+
+
+def _slides_item(post: dict, entry: dict, slides: list[Path]) -> MediaItem:
+    caption = post.get("description") or entry.get("description") or None
+    author = _author(post, entry)
+    return MediaItem(
+        source_id=str(post.get("id") or entry.get("id")),
+        index=1,
+        count=1,
+        title=_short(caption) or author,
+        author=author,
+        caption=caption,
+        duration=None,
+        audio_path=None,
+        thumbnail_path=slides[0],
+        slides=slides,
+    )
 
 
 def _fetch_video(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | None:
     """Download one video; None if it turns out to be silent."""
-    covers = entry.get("thumbnails") or []
-    cover = covers[-1].get("url") if covers else entry.get("thumbnail")
     result = ydl.process_ie_result(
         entry,
         download=True,
@@ -167,7 +251,7 @@ def _fetch_video(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | 
         source.unlink(missing_ok=True)
 
     caption = entry.get("description") or post.get("description") or None
-    author = entry.get("channel") or post.get("channel") or entry.get("uploader")
+    author = _author(post, entry)
     return MediaItem(
         source_id=str(entry.get("id") or post.get("id")),
         index=number,
@@ -177,7 +261,7 @@ def _fetch_video(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | 
         caption=caption,
         duration=probe.duration or entry.get("duration"),
         audio_path=audio,
-        thumbnail_path=thumbnail.save(cover, dest / f"thumb-{number}.jpg"),
+        thumbnail_path=thumbnail.save(_cover(entry), dest / f"thumb-{number}.jpg"),
     )
 
 

@@ -7,6 +7,7 @@ import { CopyIcon, PlayPauseIcon } from "@/components/icons";
 import { Button, IconButton, Menu, SegmentedControl, Tooltip, useToast, type MenuItem } from "@/components/ui";
 import { api, toApiError } from "@/lib/api";
 import { direction, jobName, languageName, percent, plainText, sentenceAt, spoken, toParagraphs, toSentences } from "@/lib/format";
+import { slideCount, slidesHtml, slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
 import type { Job, TranscriptLang } from "@/lib/types";
 import { Cover } from "../library/Entry";
@@ -14,11 +15,14 @@ import { Reading } from "../shared/Reading";
 import { ariaKeys, keyLabel, useShortcut } from "../shared/shortcuts";
 import { StateMessage } from "../shared/StateMessage";
 import { Swap } from "../shared/Swap";
+import { useSecure } from "../shared/media";
 import { useStore } from "../shared/useStore";
 import { seek, toggle, useAudio } from "./audio";
-import { copyText } from "./clipboard";
+import { canAwaitCopy, copyRich, copyText } from "./clipboard";
+import { usePictures } from "./pictures";
 import { Player } from "./Player";
 import { useFollow, usePlace, useStayAtBottom } from "./scroll";
+import { Slides } from "./Slides";
 import { useJob } from "./useJob";
 import { useLines } from "./useLines";
 import { Words } from "./Words";
@@ -122,10 +126,12 @@ function Reader({ job }: { job: Job }) {
   const next: TranscriptLang = wanted && foreign && job.translation === "done" && lines.english.length ? "english" : "original";
   const [lang, setLang] = useState<TranscriptLang>("original");
   const segments = lang === "english" ? lines.english : lines.original;
-  const sentences = useMemo(() => toSentences(segments), [segments]);
+  /** A job made of pictures has slides, not speech: no sentences, player or language. */
+  const slides = job.slides;
+  const sentences = useMemo(() => (slides ? [] : toSentences(segments)), [slides, segments]);
   const paragraphs = useMemo(() => toParagraphs(sentences), [sentences]);
   const flat = useMemo(() => paragraphs.flatMap((p) => p.sentences), [paragraphs]);
-  const silent = done && lines.complete && !lines.original.length;
+  const silent = !slides && done && lines.complete && !lines.original.length;
   const readable = done && !silent;
 
   const playable = done && job.hasAudio && !silent;
@@ -134,8 +140,9 @@ function Reader({ job }: { job: Job }) {
   const playing = useAudio(audio, (a) => !a.paused, false);
   const stopFollow = useCallback(() => setFollow(false), []);
   useFollow(follow, playing ? active : null, stopFollow);
-  useStayAtBottom(page, running);
-  const ready = paragraphs.length > 0 && (running || lines.complete);
+  // Slides have their places from the start, so the page does not grow under the reader.
+  useStayAtBottom(page, running && !slides);
+  const ready = slides ? lines.complete : paragraphs.length > 0 && (running || lines.complete);
   const keepPlace = usePlace(job.id, `${times}:${lang}`, ready);
 
   // A tick later than the data, so the place is measured on the old text.
@@ -231,7 +238,28 @@ function Reader({ job }: { job: Job }) {
     });
   };
 
+  const [copyMenu, setCopyMenu] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const secure = useSecure();
+  // Over plain HTTP nothing can be waited for after the click, so the pictures come first.
+  const pictures = usePictures(job.id, slides ?? 0, done && !secure);
+
   const copy = useCallback(async () => {
+    if (slides) {
+      const words = slidesText(lines.original);
+      if (!words) {
+        toast({ title: "There is no text to copy." });
+        return;
+      }
+      setCopied(true);
+      try {
+        await copyText(words);
+      } catch {
+        setCopied(false);
+        toast({ title: "Could not copy.", description: "Select the text and copy it yourself.", tone: "danger" });
+      }
+      return;
+    }
     setCopied(true);
     try {
       await copyText(plainText(paragraphs, times));
@@ -239,9 +267,45 @@ function Reader({ job }: { job: Job }) {
       setCopied(false);
       toast({ title: "Could not copy.", description: "Select the text and copy it yourself.", tone: "danger" });
     }
-  }, [paragraphs, times, toast]);
+  }, [slides, lines.original, paragraphs, times, toast]);
 
-  const save = (format: "txt" | "srt", stamped: boolean) => {
+  const copyWithImages = async () => {
+    if (copying) return;
+    const words = slidesText(lines.original);
+    const markup = (urls: string[]) => slidesHtml(urls, lines.original);
+    let html: string | Promise<string>;
+    if (canAwaitCopy()) {
+      html = pictures.load().then(markup);
+    } else {
+      const { ready, failed } = pictures.peek();
+      if (!ready) {
+        void pictures.load().catch(() => {});
+        toast(
+          failed
+            ? { title: "A picture did not load.", description: "Nothing was copied. Try again in a moment.", tone: "danger" }
+            : { title: "Not copied yet.", description: "The pictures are still on their way. Try again in a moment." },
+        );
+        return;
+      }
+      html = markup(ready);
+    }
+    setCopying(true);
+    setCopied(false);
+    try {
+      if ((await copyRich(html, words)) === "all") setCopied(true);
+      else toast({ title: "Copied the text only.", description: "The browser would not take the pictures." });
+    } catch {
+      toast(
+        pictures.peek().failed
+          ? { title: "A picture did not load.", description: "Nothing was copied. Try again, or copy the text only.", tone: "danger" }
+          : { title: "Could not copy.", description: "Export the images and text instead.", tone: "danger" },
+      );
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const save = (format: "txt" | "srt" | "zip", stamped: boolean) => {
     const a = document.createElement("a");
     a.href = api.exportUrl(job.id, format, lang, stamped);
     a.download = "";
@@ -257,11 +321,13 @@ function Reader({ job }: { job: Job }) {
   const language = languageName(job.language);
   const facts = [
     job.author ? `From ${job.author.startsWith("@") ? job.author : `@${job.author}`}` : job.kind === "file" ? "From a file" : null,
+    slides ? slideCount(slides) : null,
     job.duration ? spoken(job.duration) : null,
     foreign && language ? `in ${language}` : null,
   ].filter(Boolean);
 
-  const getting = model.transcribe.state === "downloading";
+  // Slides are read with a model that comes with the app.
+  const getting = !slides && model.transcribe.state === "downloading";
   // Words and number apart: the words are announced, the number is only seen.
   const [stage, amount]: [string, number | null] = running
     ? job.status === "queued"
@@ -269,8 +335,9 @@ function Reader({ job }: { job: Job }) {
       : getting
         ? ["Downloading the speech model", model.transcribe.progress]
         : job.status === "downloading"
-          ? ["Getting the video", job.progress]
-          : ["Listening", job.progress]
+          ? // Until it has arrived, a post may turn out to be slides or a video.
+            [slides ? "Getting the slides" : job.url?.includes("/reel") ? "Getting the video" : "Getting the post", job.progress]
+          : [slides ? "Reading the slides" : "Listening", job.progress]
     : translating
       ? model.translate.state === "downloading"
         ? ["Downloading the translator", model.translate.progress]
@@ -301,7 +368,7 @@ function Reader({ job }: { job: Job }) {
     { label: "Delete", icon: "trash", danger: true, shortcut: keyLabel("delete"), onSelect: remove },
   ];
   const more = <Menu trigger={<IconButton icon="more" label="More" variant="secondary" />} items={items} />;
-  const onTimes = readable
+  const onTimes = readable && !slides
     ? (on: boolean) => {
         keepPlace();
         setTimes(on);
@@ -312,9 +379,10 @@ function Reader({ job }: { job: Job }) {
     keepPlace();
     setTimes(!times);
   };
-  useShortcut("copy", () => void copy(), readable && paragraphs.length > 0);
+  const copyable = slides ? lines.complete : paragraphs.length > 0;
+  useShortcut("copy", () => (slides ? setCopyMenu(true) : void copy()), readable && copyable);
   useShortcut("export", () => setExporting(true), readable);
-  useShortcut("times", flip, readable);
+  useShortcut("times", flip, readable && !slides);
   useShortcut("language", () => choose(wanted && job.translation !== "error" ? "original" : "english"), readable && foreign);
   useShortcut("delete", remove);
 
@@ -339,12 +407,34 @@ function Reader({ job }: { job: Job }) {
           Export
         </Button>
       }
-      items={[
-        { label: "Text", onSelect: () => save("txt", false) },
-        { label: "Text with times", onSelect: () => save("txt", true) },
-        { label: "Subtitles (SRT)", onSelect: () => save("srt", false) },
-      ]}
+      items={
+        slides
+          ? [
+              { label: "Text", onSelect: () => save("txt", false) },
+              { label: "Images and text (ZIP)", onSelect: () => save("zip", false) },
+            ]
+          : [
+              { label: "Text", onSelect: () => save("txt", false) },
+              { label: "Text with times", onSelect: () => save("txt", true) },
+              { label: "Subtitles (SRT)", onSelect: () => save("srt", false) },
+            ]
+      }
     />
+  );
+  const copyButton = (
+    <Button
+      variant="primary"
+      className={tool + arrive}
+      icon={<CopyIcon done={copied} />}
+      loading={copying}
+      disabled={!copyable}
+      onClick={slides ? undefined : copy}
+      aria-keyshortcuts={ariaKeys("copy")}
+    >
+      <span className="grid">
+        <Swap on={copied} off="Copy" then="Copied" />
+      </span>
+    </Button>
   );
   const languages =
     readable && foreign ? (
@@ -405,20 +495,27 @@ function Reader({ job }: { job: Job }) {
               </>
             ) : readable ? (
               <>
-                <Tooltip content="Copy the transcript" shortcut={keyLabel("copy")}>
-                  <Button
-                    variant="primary"
-                    className={tool + arrive}
-                    icon={<CopyIcon done={copied} />}
-                    disabled={!paragraphs.length}
-                    onClick={copy}
-                    aria-keyshortcuts={ariaKeys("copy")}
-                  >
-                    <span className="grid">
-                      <Swap on={copied} off="Copy" then="Copied" />
-                    </span>
-                  </Button>
-                </Tooltip>
+                {slides ? (
+                  <Menu
+                    align="start"
+                    open={copyMenu}
+                    onOpenChange={(next) => {
+                      setCopyMenu(next);
+                      // A head start, so the pictures are likely here by the time one is chosen.
+                      if (next) void pictures.load().catch(() => {});
+                    }}
+                    tooltip={{ content: "Copy the slides", shortcut: keyLabel("copy") }}
+                    trigger={copyButton}
+                    items={[
+                      { label: "With images", icon: "images", onSelect: () => void copyWithImages() },
+                      { label: "Text only", icon: "lines", onSelect: () => void copy() },
+                    ]}
+                  />
+                ) : (
+                  <Tooltip content="Copy the transcript" shortcut={keyLabel("copy")}>
+                    {copyButton}
+                  </Tooltip>
+                )}
                 {phone ? playButton : exportMenu}
                 {phone ? exportMenu : playButton}
                 {phone ? null : languages}
@@ -489,6 +586,17 @@ function Reader({ job }: { job: Job }) {
                   Try again
                 </Button>
               </StateMessage>
+            ) : slides ? (
+              <>
+                <Slides
+                  job={job}
+                  count={slides}
+                  segments={lines.original}
+                  running={running}
+                  cat={cat ? <Mascot state={cat} size={72} tail="up" /> : null}
+                />
+                {cat && !running ? <Mascot state={cat} size={72} tail="up" /> : null}
+              </>
             ) : (
               <>
                 <Words

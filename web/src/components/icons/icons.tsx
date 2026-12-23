@@ -114,6 +114,15 @@ export const glyphs = {
     ),
   },
   library: { line: <path d="M5 5v14M10 5v14M14 5.5 18.5 19" /> },
+  images: {
+    line: (
+      <>
+        <rect x="8" y="4" width="12" height="13" rx="2.5" />
+        <path d="M4 8v9.5A2.5 2.5 0 0 0 6.5 20H15M8 13.5l3-3 3.5 3.5 2-2 3.5 3.5" />
+      </>
+    ),
+  },
+  lines: { line: <path d="M5 7h14M5 12h14M5 17h9" /> },
   more: {
     line: (
       <>

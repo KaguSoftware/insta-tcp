@@ -28,7 +28,7 @@ def _unsupported() -> AppError:
     return AppError(
         "unsupported_url",
         "That Instagram page is not a post.",
-        "Paste the link of a reel or a video post. Stories and profiles are not supported.",
+        "Paste the link of a reel or a post. Stories and profiles are not supported.",
     )
 
 

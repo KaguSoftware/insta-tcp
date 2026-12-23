@@ -175,6 +175,7 @@ def fake_ydl(monkeypatch, clips, post, hook_calls=1):
                 options["cachedir"] is False and options["format"] == "bestaudio/best"
             )
             self.options = options
+            self.params = dict(options)
             self.count = 0
 
         def __enter__(self):
@@ -343,3 +344,181 @@ def test_thumbnail_is_upright_and_sized(tmp_path, turn, portrait):
     with av.open(str(item.thumbnail_path)) as image:
         codec = image.streams.video[0].codec_context
         assert (codec.width, codec.height) == ((720, 1280) if portrait else (720, 406))
+
+
+class Reply:
+    def __init__(self, status=200, body=b"\xff\xd8\xffpicture"):
+        self.status_code = status
+        self.body = body
+
+    def iter_content(self):
+        yield self.body[:3]
+        yield self.body[3:]
+
+    def close(self):
+        pass
+
+
+def cdn(name):
+    return f"https://scontent.cdninstagram.com/{name}.jpg"
+
+
+def picture(name):
+    # Instagram lists the sizes smallest first and leaves width and height out.
+    return {
+        "id": name,
+        "formats": [],
+        "thumbnails": [{"url": cdn("small")}, {"url": cdn(name)}],
+    }
+
+
+def serve(monkeypatch, *failures):
+    """Answer picture requests with the body named after the file, after failures."""
+    requested = []
+    queue = list(failures)
+
+    def get(url, **options):
+        assert options["allow_redirects"] is False and options["stream"] is True
+        requested.append(url)
+        if queue:
+            failure = queue.pop(0)
+            if isinstance(failure, Exception):
+                raise failure
+            if failure:
+                return failure
+        return Reply(body=b"\xff\xd8\xff" + url.rsplit("/", 1)[1].encode())
+
+    monkeypatch.setattr(download.thumbnail.requests, "get", get)
+    monkeypatch.setattr(download, "RETRY_PAUSE", 0)
+    return requested
+
+
+def post(*entries):
+    return {
+        "_type": "playlist",
+        "id": "Abc",
+        "channel": "news",
+        "description": "Big news",
+        "entries": list(entries),
+    }
+
+
+def picture_fetch(monkeypatch, clips, content):
+    save = download.thumbnail.save
+    fake_ydl(monkeypatch, clips, content)
+    monkeypatch.setattr(download.thumbnail, "save", save)
+
+
+def names(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+def test_pictures_become_slides(monkeypatch, clips, tmp_path):
+    picture_fetch(monkeypatch, clips, post(picture("a"), picture("b"), picture("c")))
+    requested = serve(monkeypatch)
+    seen = []
+    [item] = fetch(tmp_path, seen)
+    assert requested == [cdn("a"), cdn("b"), cdn("c")]
+    assert [p.name for p in item.slides] == [
+        "slide-1.jpg",
+        "slide-2.jpg",
+        "slide-3.jpg",
+    ]
+    assert item.slides[1].read_bytes() == b"\xff\xd8\xffb.jpg"
+    assert (item.audio_path, item.duration, item.index, item.count) == (
+        None,
+        None,
+        1,
+        1,
+    )
+    assert (item.title, item.author, item.caption) == ("Big news", "news", "Big news")
+    assert item.thumbnail_path == item.slides[0]
+    assert seen == [None, 1 / 3, 2 / 3, 1.0, 1.0]
+    assert names(tmp_path / "job") == ["slide-1.jpg", "slide-2.jpg", "slide-3.jpg"]
+
+
+def test_single_picture_post(monkeypatch, clips, tmp_path):
+    picture_fetch(monkeypatch, clips, picture("a") | {"description": "One"})
+    serve(monkeypatch)
+    [item] = fetch(tmp_path)
+    assert (item.title, len(item.slides)) == ("One", 1)
+
+
+def test_slides_come_first_and_silent_videos_are_slides(monkeypatch, clips, tmp_path):
+    silent = entry("s", "silent") | {"thumbnails": [{"url": cdn("cover")}]}
+    content = post(entry("v", "sound"), picture("a"), silent, picture("b"))
+    picture_fetch(monkeypatch, clips, content)
+    serve(monkeypatch)
+    slides, video = fetch(tmp_path)
+    assert [p.read_bytes()[3:] for p in slides.slides] == [
+        b"a.jpg",
+        b"cover.jpg",
+        b"b.jpg",
+    ]
+    assert [(i.index, i.count) for i in (slides, video)] == [(1, 2), (2, 2)]
+    assert video.source_id == "v" and video.audio_path.is_file() and not video.slides
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [download.requests.RequestsError("reset"), Reply(status=503)],
+)
+def test_a_picture_is_tried_again(monkeypatch, clips, tmp_path, failure):
+    picture_fetch(monkeypatch, clips, post(picture("a"), picture("b")))
+    requested = serve(monkeypatch, None, failure, failure)
+    [item] = fetch(tmp_path)
+    assert len(item.slides) == 2 and requested.count(cdn("b")) == 3
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (download.requests.RequestsError("reset"), "network"),
+        (Reply(status=429), "rate_limited"),
+        (Reply(status=503), "network"),
+        (Reply(status=403), "extractor_outdated"),
+        (Reply(body=b"<html>"), "internal"),
+    ],
+)
+def test_a_picture_that_cannot_be_had_fails_the_post(
+    monkeypatch, clips, tmp_path, failure, code
+):
+    picture_fetch(monkeypatch, clips, post(picture("a"), picture("b")))
+    serve(monkeypatch, None, failure, failure, failure)
+    with pytest.raises(AppError) as caught:
+        fetch(tmp_path)
+    assert caught.value.code == code and "Picture 2" in caught.value.message
+    assert not list((tmp_path / "job").iterdir())
+
+
+def test_pictures_only_from_instagrams_hosts(monkeypatch, clips, tmp_path):
+    other = picture("a") | {"thumbnails": [{"url": "https://evil.com/a.jpg"}]}
+    picture_fetch(monkeypatch, clips, post(picture("b"), other))
+    requested = serve(monkeypatch)
+    assert code_of(fetch, tmp_path) == "extractor_outdated"
+    assert requested == [cdn("b")]
+
+
+def test_slide_size_limit(monkeypatch, clips, tmp_path):
+    big = Reply(body=b"\xff\xd8\xff" + bytes(6 * 1024 * 1024))
+    picture_fetch(monkeypatch, clips, post(picture("a")))
+    serve(monkeypatch, big)
+    assert fetch(tmp_path)[0].slides[0].stat().st_size > 6 * 1024 * 1024
+    monkeypatch.setattr(download.thumbnail, "MAX_SLIDE_BYTES", 10)
+    serve(monkeypatch, big, big, big)
+    assert code_of(fetch, tmp_path) == "extractor_outdated"
+
+
+def test_cancel_between_pictures(monkeypatch, clips, tmp_path):
+    picture_fetch(monkeypatch, clips, post(picture("a"), picture("b"), picture("c")))
+    requested = serve(monkeypatch)
+    seen = []
+    with pytest.raises(Cancelled):
+        fetch(tmp_path, seen, cancelled=lambda: len(seen) > 1)
+    assert requested == [cdn("a")]
+    assert not list((tmp_path / "job").iterdir())
+
+
+def test_nothing_usable(monkeypatch, clips, tmp_path):
+    fake_ydl(monkeypatch, clips, {"id": "a", "formats": []})
+    assert code_of(fetch, tmp_path) == "image_only"

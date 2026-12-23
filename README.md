@@ -3,7 +3,7 @@
   <img src="branding/logo-light.png" alt="insa-url" width="260">
 </picture>
 
-insa-url turns Instagram videos, and audio or video files you already have, into text. It is a web app that runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
+insa-url turns Instagram videos and carousels, and audio or video files you already have, into text. It is a web app that runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
 
 ![The library, a new link field and one video in progress](docs/home.png)
 
@@ -12,6 +12,7 @@ insa-url turns Instagram videos, and audio or video files you already have, into
 ## What it does
 
 - Takes up to 50 Instagram links at once, or up to 50 audio and video files of 2 GB each. You can also drop files or links onto the window.
+- Reads the text on every slide of a carousel, keeps the pictures, and copies both together. This is newer than version 0.1.0: until the next release, [run it from the code](#run-it-from-the-code) to use it.
 - Writes the transcript in the spoken language, detected automatically, and shows lines as they are recognised.
 - Translates a transcript into English when you choose **English** above it.
 - Plays the audio with the spoken sentence highlighted. Click a sentence to play from there. **Follow along** scrolls with it.
@@ -102,7 +103,7 @@ Public posts and reels on `instagram.com`:
 - `https://www.instagram.com/tv/<code>/`
 - the same with a username in front, and `/share/` links
 
-A post with several videos becomes one entry per video. Stories, profiles, private posts and posts without a video are not supported.
+The pictures of a post become one entry, with the text read from each slide. A post with several videos becomes one entry per video, and a post with both becomes one entry for the pictures and one for each video with sound. Stories, profiles and private posts are not supported.
 
 ## Keyboard shortcuts
 
@@ -142,6 +143,15 @@ In the library, `↑` and `↓` move and `Enter` opens.
 
 You get the language you are looking at: the original, or the English translation.
 
+For a carousel, **Copy** asks what you want:
+
+| Choice | What one paste gives you |
+|---|---|
+| With images | every slide's picture, each followed by its text |
+| Text only | the text of every slide |
+
+Word takes the pictures and the text in one paste. Apps that only accept plain text, which includes many chat boxes, take the text alone. For those, **Export** has **Images and text (ZIP)**, with one `.jpg` per slide and a `text.txt`.
+
 ## Using it from your phone
 
 <img src="docs/phone.png" alt="A transcript on a phone screen" width="300">
@@ -158,12 +168,12 @@ Phone and computer need to be on the same Wi-Fi, and the computer has to stay aw
 
 ## What leaves your computer, and what does not
 
-Uploaded files, downloaded audio, thumbnails, transcripts and the database stay on your computer, under `data/`. Nothing is sent to a transcription or translation service. Both servers listen only on `127.0.0.1`, so other devices cannot reach them. The one exception is phone access, described above, which is off unless you turn it on. There is no analytics or telemetry, and the app's fonts and images are part of the app.
+Uploaded files, downloaded audio and pictures, transcripts and the database stay on your computer, under `data/`. Nothing is sent to a transcription, translation or text recognition service. Both servers listen only on `127.0.0.1`, so other devices cannot reach them. The one exception is phone access, described above, which is off unless you turn it on. There is no analytics or telemetry, and the app's fonts and images are part of the app.
 
 While running, it goes online only for these:
 
 - **Fetching an Instagram post.** Instagram sees requests from your IP address for that post, without your login or cookies.
-- **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in `models/` and used offline after that.
+- **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in `models/` and used offline after that. The model that reads slides is part of the app.
 
 Installing and updating also download packages. **Open original** opens the post in your browser.
 
@@ -193,7 +203,8 @@ uv add "yt-dlp[curl-cffi,default]==<version>"
 ## Limits
 
 - Accuracy depends on the audio. Music, overlapping voices and noise cause mistakes, and the speech model sometimes writes words that were not said.
-- Translation is into English only.
+- Text on slides is read best in Latin letters. Turkish capitals such as İ and Ğ can come out wrong, and Arabic, Persian and Cyrillic writing is not read at all. The pictures are still saved.
+- Translation is into English only, and only for speech.
 - Instagram support can break at any time.
 - Files over 2 GB are refused.
 - Without a supported graphics card, transcription can take a few times as long as the video.
@@ -201,7 +212,7 @@ uv add "yt-dlp[curl-cffi,default]==<version>"
 
 ## For developers
 
-A Next.js app in `web/` serves the pages on port 3000 and passes `/api` requests to a Python (FastAPI) worker in `worker/` on port 8210. The worker fetches posts with yt-dlp, prepares audio with PyAV and transcribes with faster-whisper. Jobs and transcripts are kept in SQLite. `CONTRACT.md` describes the API between the two and `DESIGN.md` the interface. `scripts/` installs, builds, checks and runs both.
+A Next.js app in `web/` serves the pages on port 3000 and passes `/api` requests to a Python (FastAPI) worker in `worker/` on port 8210. The worker fetches posts with yt-dlp, prepares audio with PyAV, transcribes with faster-whisper and reads slides with RapidOCR. Jobs and transcripts are kept in SQLite. `CONTRACT.md` describes the API between the two and `DESIGN.md` the interface. `scripts/` installs, builds, checks and runs both.
 
 ```
 pnpm dev

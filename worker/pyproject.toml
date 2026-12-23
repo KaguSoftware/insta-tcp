@@ -11,7 +11,10 @@ dependencies = [
     # Newer releases have no wheel for Intel Macs; everywhere else keeps the newer one.
     "onnxruntime>=1.14,<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "onnxruntime>=1.32; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # For rapidocr. Newer releases only have wheels for macOS 15.
+    "opencv-python-headless>=4.11,<4.12; sys_platform == 'darwin'",
     "python-multipart>=0.0.37",
+    "rapidocr==3.10.1",
     "uvicorn==0.58.0",
     "yt-dlp[curl-cffi,default]==2026.12.12",
 ]

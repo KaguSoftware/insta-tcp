@@ -98,7 +98,7 @@ install_python() {
   ) || fail "Python could not be installed. Your previous version, if any, is unchanged.
 Please check your connection and run the command again."
 
-  "$target/venv/bin/python" -c "import av, ctranslate2, fastapi, faster_whisper, onnxruntime, uvicorn, yt_dlp" ||
+  "$target/venv/bin/python" -c "import av, ctranslate2, fastapi, faster_whisper, onnxruntime, rapidocr, uvicorn, yt_dlp" ||
     fail "The speech packages do not work on this Mac. Your previous version, if any, is unchanged."
   "$target/runtime/node" --version >/dev/null ||
     fail "Node.js does not work on this Mac. Your previous version, if any, is unchanged."

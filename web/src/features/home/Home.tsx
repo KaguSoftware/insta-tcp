@@ -80,7 +80,7 @@ export function Home() {
   return (
     <main className="mx-auto w-full max-w-[40rem] px-5 pt-[clamp(1rem,4svh,4rem)] pb-24 sm:pt-[clamp(2rem,10svh,7rem)] lg:pt-[clamp(4rem,20svh,13rem)]">
       <title>insa-url</title>
-      <h1 className="sr-only">Turn videos into text</h1>
+      <h1 className="sr-only">Turn videos and carousels into text</h1>
       <div ref={cat} className="relative z-10 mr-32 ml-auto w-fit origin-bottom sm:mr-[10.5rem]">
         <Mascot
           state={adding || sending ? "fetching" : notice ? "error" : "idle"}
@@ -112,7 +112,7 @@ export function Home() {
               aria-label="Instagram links"
               aria-describedby="field-note"
               aria-invalid={notice ? true : undefined}
-              placeholder={roomy ? "Paste one or more reel links" : "Paste a reel link"}
+              placeholder={roomy ? "Paste reel or carousel links" : "Paste a post link"}
               spellCheck={false}
               autoComplete="off"
               autoCapitalize="off"

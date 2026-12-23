@@ -27,6 +27,7 @@ class Job(Wire):
     id: str
     kind: Literal["instagram", "file"]
     url: str | None = None
+    slides: int | None = None
     item_index: int | None = None
     item_count: int | None = None
     status: JobStatus

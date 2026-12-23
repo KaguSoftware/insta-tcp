@@ -82,6 +82,8 @@ export const api = {
   remove: (id: string) => request<void>(job(id), { method: "DELETE" }),
   restore: (id: string) => post<Job>(`${job(id)}/restore`),
   audioUrl: (id: string) => `/api${job(id)}/audio`,
-  exportUrl: (id: string, format: "txt" | "srt", lang: TranscriptLang, times: boolean) =>
+  /** Slides are counted from 1. */
+  slideUrl: (id: string, n: number) => `/api${job(id)}/slides/${n}`,
+  exportUrl: (id: string, format: "txt" | "srt" | "zip", lang: TranscriptLang, times: boolean) =>
     `/api${job(id)}/export?format=${format}&lang=${lang}&timestamps=${times ? 1 : 0}`,
 };

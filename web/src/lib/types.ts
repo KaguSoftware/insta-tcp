@@ -41,6 +41,8 @@ export interface Job {
   id: string;
   kind: SourceKind;
   url: string | null;
+  /** How many pictures, for a job made of pictures; null for sound. */
+  slides: number | null;
   itemIndex: number | null;
   itemCount: number | null;
   status: JobStatus;

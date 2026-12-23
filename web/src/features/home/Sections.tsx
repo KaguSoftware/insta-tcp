@@ -102,9 +102,9 @@ export function Recent() {
 }
 
 const STEPS = [
-  "Copy the link of a reel or video post on Instagram.",
+  "Copy the link of a reel, carousel or post on Instagram.",
   "Press Paste link here, or choose a video from this computer.",
-  "Press Transcribe and read the words as they arrive.",
+  "Press Transcribe and read the words as they arrive, from the sound or the pictures.",
 ];
 
 export function Steps() {

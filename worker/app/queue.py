@@ -45,6 +45,11 @@ class Engine:
 
         return download.probe_upload(path, original_name)
 
+    def read_slides(self, pictures, on_segment, on_progress, cancelled):
+        from app import slides
+
+        return slides.run(pictures, on_segment, on_progress, cancelled)
+
     def transcribe(
         self, audio, task, language, on_segment, on_progress, on_info, cancelled
     ):
@@ -74,13 +79,28 @@ class Engine:
 
         return export.to_srt(segments)
 
+    def slides_txt(self, segments) -> str:
+        from app import export
+
+        return export.slides_txt(segments)
+
     def release(self) -> None:
-        if transcribe := sys.modules.get("app.transcribe"):
-            transcribe.release()
+        for name in ("app.transcribe", "app.slides"):
+            if module := sys.modules.get(name):
+                module.release()
 
 
 def to_segment(raw) -> Segment:
     return Segment.model_validate(raw, from_attributes=True)
+
+
+def slide_name(number: int) -> str:
+    return f"slide-{number}.jpg"
+
+
+def fetched(row) -> bool:
+    """Whether the job's media has been recorded, so it need not be fetched again."""
+    return bool(row["audio_file"] or row["slides"])
 
 
 def missing() -> AppError:
@@ -160,7 +180,7 @@ class Queue:
     def _recover_job(self, row) -> None:
         translating = row["status"] == "done"
         interrupted = row["translation" if translating else "status"] != "queued"
-        if not translating and not row["audio_file"]:
+        if not translating and not fetched(row):
             shutil.rmtree(self.folder(row["id"]), ignore_errors=True)
         if interrupted and row["attempts"] >= MAX_ATTEMPTS:
             error = AppError(
@@ -192,6 +212,20 @@ class Queue:
         path = self.folder(row["id"]) / row[column]
         return path if path.is_file() else None
 
+    def slide_files(self, row) -> list[Path] | None:
+        """The job's pictures in order, or None unless every one of them is there."""
+        if not row["slides"]:
+            return None
+        paths = [
+            self.folder(row["id"]) / slide_name(n) for n in range(1, row["slides"] + 1)
+        ]
+        return paths if all(path.is_file() for path in paths) else None
+
+    def _on_disk(self, row) -> bool:
+        if row["slides"]:
+            return self.slide_files(row) is not None
+        return self.file(row, "audio_file") is not None
+
     def _adopt(self, job_id: str, source: Path | None) -> str | None:
         """Make sure a media file is in the job's own folder and return its name."""
         if source is None or not Path(source).is_file():
@@ -204,7 +238,10 @@ class Queue:
         return source.name
 
     def _media_fields(self, job_id: str, item) -> dict:
+        for picture in item.slides:
+            self._adopt(job_id, picture)
         return {
+            "slides": len(item.slides) or None,
             "title": item.title,
             "author": item.author,
             "caption": item.caption,
@@ -308,8 +345,10 @@ class Queue:
                     "Translate it once the job is done.",
                     409,
                 )
-            nothing_to_do = row["language"] == "en" or not self.db.segments(
-                job_id, "original"
+            nothing_to_do = (
+                row["slides"]
+                or row["language"] == "en"
+                or not self.db.segments(job_id, "original")
             )
             if nothing_to_do or row["translation"] not in ("none", "error"):
                 return to_job(row)
@@ -402,9 +441,7 @@ class Queue:
                 fields |= {"translation": "running", "translation_progress": None}
                 task = "translate"
             else:
-                status = (
-                    "transcribing" if self.file(row, "audio_file") else "downloading"
-                )
+                status = "transcribing" if self._on_disk(row) else "downloading"
                 fields |= {"status": status, "progress": None, "error": None}
                 task = "transcribe"
             self.db.update(row["id"], **fields)
@@ -455,7 +492,7 @@ class Queue:
             row = self.db.row(token.job_id)
             if row is None:
                 return
-            if token.task == "transcribe" and not row["audio_file"]:
+            if token.task == "transcribe" and not fetched(row):
                 shutil.rmtree(self.folder(token.job_id), ignore_errors=True)
             if token.cancel.is_set():
                 return  # cancel() already wrote the new state
@@ -484,7 +521,7 @@ class Queue:
                 self.db.update(token.job_id, translation="error", translation_progress=None,
                                error=error)  # fmt: skip
             else:
-                if not row["audio_file"]:
+                if not fetched(row):
                     shutil.rmtree(self.folder(token.job_id), ignore_errors=True)
                 self.db.update(token.job_id, status="error", progress=None, error=error)
             self.publish(token.job_id)
@@ -501,20 +538,34 @@ class Queue:
         )
         if not items:
             raise AppError(
-                "image_only", "This post has no video.", "Paste a link to a video."
+                "image_only",
+                "This post has no video or picture that can be used.",
+                "Paste the link of a reel, or of a post with pictures or videos.",
             )
         with self.lock:
             if self._cancelled(token):
                 raise Cancelled
             if row["item_index"] is not None:
-                # One video of an already split carousel: take only that one.
-                wanted = [i for i in items if i.index == row["item_index"]] or items[:1]
-                self.db.update(
-                    token.job_id, **self._media_fields(token.job_id, wanted[0])
-                )
+                # One part of an already split post: take only that one.
+                wanted = self._same_item(row, items)
+                others = [item for item in items if item is not wanted]
+                self.db.update(token.job_id, **self._media_fields(token.job_id, wanted))
+                self._drop_copied(token.job_id, wanted, others)
                 self.publish(token.job_id)
             else:
                 self._fan_out(token.job_id, row, items)
+
+    def _same_item(self, row, items: list):
+        """Find the part of a re-fetched post that this job was made from."""
+        if row["slides"]:
+            pictures = [item for item in items if item.slides]
+            return pictures[0] if pictures else items[0]
+        videos = [item for item in items if not item.slides]
+        # A version that ignored pictures counted only the videos.
+        if len(items) != row["item_count"] and len(videos) == row["item_count"]:
+            return videos[row["item_index"] - 1]
+        same = [item for item in videos if item.index == row["item_index"]]
+        return (same or videos or items)[0]
 
     def _fan_out(self, job_id: str, row, items: list) -> None:
         many = len(items) > 1
@@ -541,13 +592,14 @@ class Queue:
             self.publish(changed)
 
     def _drop_copied(self, job_id: str, first, rest: list) -> None:
-        keep = {
-            Path(p).resolve() for p in (first.audio_path, first.thumbnail_path) if p
-        }
+        def files(item) -> list:
+            return [
+                p for p in (item.audio_path, item.thumbnail_path, *item.slides) if p
+            ]
+
+        keep = {Path(p).resolve() for p in files(first)}
         folder = self.folder(job_id).resolve()
-        copied = [
-            p for item in rest for p in (item.audio_path, item.thumbnail_path) if p
-        ]
+        copied = [p for item in rest for p in files(item)]
         for path in (Path(p).resolve() for p in copied):
             if path.parent == folder and path not in keep:
                 path.unlink(missing_ok=True)
@@ -587,12 +639,7 @@ class Queue:
         if self._cancelled(token):
             raise Cancelled
 
-    def _recognise(
-        self, token: Token, audio: Path, task: str, language: str | None, column: str
-    ) -> list[Segment]:
-        lang = "english" if task == "translate" else "original"
-        self._ensure_model(token, task)
-
+    def _live_lines(self, token: Token, lang: str) -> Callable[[object], None]:
         def on_segment(segment) -> None:
             with self.lock:
                 if not self._cancelled(token):
@@ -609,25 +656,36 @@ class Queue:
                         {"jobId": token.job_id, "lang": lang, "segment": data},
                     )
 
+        return on_segment
+
+    def _recognise(
+        self, token: Token, audio: Path, task: str, language: str | None, column: str
+    ) -> list[Segment]:
+        lang = "english" if task == "translate" else "original"
+        self._ensure_model(token, task)
+
         def on_info(detected: str, device: str) -> None:
             if task == "transcribe":
                 self._update(token, language=detected, device=device)
 
         segments = self.engine.transcribe(
-            audio, task, language, on_segment, self._progress(token, column), on_info,
+            audio, task, language, self._live_lines(token, lang), self._progress(token, column), on_info,
             lambda: self._cancelled(token),
         )  # fmt: skip
         return [to_segment(s) for s in segments]
 
     def _process(self, token: Token) -> None:
         row = self.db.row(token.job_id)
-        if not self.file(row, "audio_file"):
+        if not self._on_disk(row):
             if row["kind"] == "file":
                 raise AppError(
                     "unsupported_file", "The uploaded file is gone.", "Upload it again."
                 )
             self._download(token, row)
             row = self.db.row(token.job_id)
+        if row["slides"]:
+            self._read_slides(token, row)
+            return
         audio = self.file(row, "audio_file")
         if audio is None:
             raise AppError(
@@ -635,16 +693,35 @@ class Queue:
             )
         self._update(token, status="transcribing", progress=None)
         segments = self._recognise(token, audio, "transcribe", None, "progress")
+        # A language guessed from silence or music means nothing.
+        self._finish(token, segments, {} if segments else {"language": None})
+
+    def _read_slides(self, token: Token, row) -> None:
+        pictures = self.slide_files(row)
+        if pictures is None:
+            raise AppError(
+                "not_found",
+                "The pictures are no longer on disk.",
+                "Add the post again.",
+            )
+        self._update(token, status="transcribing", progress=None)
+        segments = self.engine.read_slides(
+            pictures,
+            self._live_lines(token, "original"),
+            self._progress(token, "progress"),
+            lambda: self._cancelled(token),
+        )
+        self._finish(token, [to_segment(s) for s in segments], {})
+
+    def _finish(self, token: Token, segments: list[Segment], extra: dict) -> None:
         with self.lock:
             if self._cancelled(token):
                 raise Cancelled
             with self.db.tx():
                 self.db.replace_segments(token.job_id, "original", segments)
-                # A language guessed from silence or music means nothing.
-                silent = {} if segments else {"language": None}
                 self.db.update(
                     token.job_id, status="done", progress=None, error=None, attempts=0,
-                    **silent,
+                    **extra,
                 )  # fmt: skip
             self.publish(token.job_id)
 

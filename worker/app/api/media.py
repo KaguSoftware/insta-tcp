@@ -1,8 +1,10 @@
-"""Audio with Range support, thumbnails and transcript downloads."""
+"""Audio with Range support, thumbnails, slides and downloads."""
 
+import io
 import mimetypes
 import re
 import unicodedata
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Literal
@@ -13,6 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.common import JobId, QueueDep, bad_request, failure
 from app.errors import AppError
+from app.queue import Queue, slide_name
 from app.schemas import Lang
 
 router = APIRouter(prefix="/api/jobs/{job_id}")
@@ -72,12 +75,16 @@ def read(path: Path, start: int, length: int) -> Iterator[bytes]:
             yield chunk
 
 
+def unavailable() -> AppError:
+    return AppError(
+        "not_found", "That file is not available.", "Add the post again.", 404
+    )
+
+
 def media_file(queue: QueueDep, job_id: str, column: str) -> Path:
     path = queue.file(queue.require(job_id), column)
     if path is None:
-        raise AppError(
-            "not_found", "That file is not available.", "Add the video again.", 404
-        )
+        raise unavailable()
     return path
 
 
@@ -111,6 +118,30 @@ def thumbnail(job_id: JobId, queue: QueueDep) -> Response:
     return Response(path.read_bytes(), headers=SAFE, media_type=content_type(path))
 
 
+@router.get("/slides/{number}")
+def slide(job_id: JobId, number: str, queue: QueueDep) -> Response:
+    row = queue.require(job_id)
+    if not re.fullmatch(r"[1-9]\d{0,3}", number) or int(number) > (row["slides"] or 0):
+        raise unavailable()
+    path = queue.folder(job_id) / slide_name(int(number))
+    if not path.is_file():
+        raise unavailable()
+    return Response(path.read_bytes(), headers=SAFE, media_type="image/jpeg")
+
+
+def slides_zip(queue: Queue, job_id: str, text: str) -> bytes:
+    pictures = queue.slide_files(queue.require(job_id))
+    if pictures is None:
+        raise unavailable()
+    buffer = io.BytesIO()
+    # Stored as they are: JPEGs do not get smaller.
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for number, picture in enumerate(pictures, start=1):
+            archive.write(picture, f"slide-{number:02d}.jpg")
+        archive.writestr("text.txt", text.encode("utf-8"))
+    return buffer.getvalue()
+
+
 def disposition(title: str | None, suffix: str) -> str:
     # Normalise before filtering: NFKD turns fullwidth quotes and semicolons into the
     # ASCII ones that would end the parameter.
@@ -132,7 +163,7 @@ def disposition(title: str | None, suffix: str) -> str:
 def export(
     job_id: JobId,
     queue: QueueDep,
-    format: Literal["txt", "srt"] = "txt",
+    format: Literal["txt", "srt", "zip"] = "txt",
     lang: Lang = "original",
     timestamps: Literal["0", "1"] = "0",
 ) -> Response:
@@ -141,12 +172,20 @@ def export(
         raise AppError(
             "not_ready", "That text is not ready yet.", "Wait for it to finish.", 409
         )
+    # Slides have no times for subtitles, and only they have pictures to pack.
+    if format == ("srt" if job.slides else "zip"):
+        raise bad_request()
     segments = queue.db.segments(job_id, lang)
-    if format == "srt":
+    headers = SAFE | {"Content-Disposition": disposition(job.title, f".{format}")}
+    if format == "zip":
+        data = slides_zip(queue, job_id, queue.engine.slides_txt(segments))
+        return Response(data, headers=headers, media_type="application/zip")
+    if job.slides:
+        text, kind = queue.engine.slides_txt(segments), "text/plain"
+    elif format == "srt":
         text, kind = queue.engine.to_srt(segments), "application/x-subrip"
     else:
         text, kind = queue.engine.to_txt(segments, timestamps == "1"), "text/plain"
-    headers = SAFE | {"Content-Disposition": disposition(job.title, f".{format}")}
     return Response(
         text.encode("utf-8"), headers=headers, media_type=f"{kind}; charset=utf-8"
     )

@@ -21,6 +21,15 @@ def to_txt(segments: list[Segment], timestamps: bool) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
+def slides_txt(segments: list[Segment]) -> str:
+    """Each slide under a line "Slide n", with a blank line between slides."""
+    return "\n".join(
+        f"Slide {segment.id + 1}\n"
+        + (f"{text}\n" if (text := segment.text.strip()) else "")
+        for segment in segments
+    )
+
+
 def to_srt(segments: list[Segment]) -> str:
     cues = [
         (start, min(end, start + MAX_CUE_SECONDS), text)
