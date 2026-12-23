@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <style>.b{fill:#1f1f1d}.e{fill:#fff}@media(prefers-color-scheme:dark){.b{fill:#cfcdc4}.e{fill:#121211}}</style>
   <path class="b" d="M14 60C6 60 4 52 4 41C4 30 4.5 19 6 10C7 3 13 2 17 6L27 16C30 15.3 34 15.3 37 16L47 6C51 2 57 3 58 10C59.5 19 60 30 60 41C60 52 58 60 50 60Z"/>
-  <ellipse class="e" cx="21" cy="37" rx="5" ry="7.5"/><ellipse class="e" cx="43" cy="37" rx="5" ry="7.5"/>
+  <g class="e"><ellipse cx="21" cy="37" rx="5.6" ry="8.2"/><ellipse cx="43" cy="37" rx="5.6" ry="8.2"/></g>
 </svg>

@@ -138,10 +138,10 @@ const PAIR_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#121211">
-<title>Pair this phone</title><link rel="icon" href="data:,">
+<title>Pair this phone</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%238f8d86' d='M14 60C6 60 4 52 4 41C4 30 4.5 19 6 10C7 3 13 2 17 6L27 16C30 15.3 34 15.3 37 16L47 6C51 2 57 3 58 10C59.5 19 60 30 60 41C60 52 58 60 50 60Z'/%3E%3C/svg%3E">
 <style>${PAIR_STYLE}</style></head>
 <body><main>
-<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#cfcdc4" d="M14 60C6 60 4 52 4 41C4 30 4.5 19 6 10C7 3 13 2 17 6L27 16C30 15.3 34 15.3 37 16L47 6C51 2 57 3 58 10C59.5 19 60 30 60 41C60 52 58 60 50 60Z"/><ellipse fill="#121211" cx="21" cy="37" rx="5" ry="7.5"/><ellipse fill="#121211" cx="43" cy="37" rx="5" ry="7.5"/></svg>
+<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#cfcdc4" d="M14 53C6 53 4 46 4 37C4 28 4.5 19 6 10C7 3 13 2 17 6L27 15C30 14.3 34 14.3 37 15L47 6C51 2 57 3 58 10C59.5 19 60 28 60 37C60 46 58 53 50 53H31C27.5 58 22.5 61.5 16.5 62.4C14.6 62.7 13.9 60.8 15.1 59.6C17 57.7 18 55.6 18.2 53Z"/><ellipse fill="#121211" cx="21" cy="33" rx="4.8" ry="7.2"/><ellipse fill="#121211" cx="43" cy="33" rx="4.8" ry="7.2"/></svg>
 <h1>Pair this phone</h1>
 <p>This page needs JavaScript.</p>
 </main><script>${PAIR_SCRIPT}</script></body></html>
