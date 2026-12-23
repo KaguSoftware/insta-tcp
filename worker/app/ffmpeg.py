@@ -1,22 +1,14 @@
-"""The little we need from ffmpeg and ffprobe."""
+"""The little we need from FFmpeg, run in a helper process (see avtool.py)."""
 
 import json
 import logging
+import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# Only real media containers: playlist formats (HLS, concat) would let an
-# uploaded file make ffmpeg read other files or the network.
-INPUT_GUARD = [
-    "-protocol_whitelist",
-    "file",
-    "-format_whitelist",
-    (
-        "mov,matroska,webm,mp3,wav,w64,ogg,flac,aac,ac3,eac3,avi,mpegts,mpeg,asf,flv,"
-        "aiff,amr,caf,image2,jpeg_pipe,png_pipe,webp_pipe,gif"
-    ),
-]
+WORKER_DIR = Path(__file__).resolve().parents[1]
 
 log = logging.getLogger(__name__)
 
@@ -33,69 +25,51 @@ class Probe:
     has_video: bool  # moving pictures, not cover art or a still image
 
 
-def _run(command: list[str], timeout: float) -> str:
+def _run(timeout: float, *args: str) -> str:
+    env = os.environ | {
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [str(WORKER_DIR), os.environ.get("PYTHONPATH")])
+        ),
+    }
     try:
         done = subprocess.run(
-            command,
+            [sys.executable, "-m", "app.avtool", *args],
             capture_output=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
             check=False,
+            cwd=WORKER_DIR,
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired as exc:
-        raise FfmpegError(f"{command[0]} timed out") from exc
+        raise FfmpegError(f"{args[0]} timed out") from exc
     if done.returncode:
-        log.warning("%s failed: %s", command[0], done.stderr.strip()[-500:])
-        raise FfmpegError(f"{command[0]} exited with {done.returncode}")
+        log.warning("%s failed: %s", args[0], done.stderr.strip()[-500:])
+        raise FfmpegError(f"{args[0]} exited with {done.returncode}")
     return done.stdout
 
 
 def probe(path: Path) -> Probe:
-    out = _run(
-        ["ffprobe", "-v", "error", *INPUT_GUARD, "-show_format", "-show_streams"]
-        + ["-of", "json", str(path)],
-        timeout=60,
-    )
-    data = json.loads(out)
-    streams = data.get("streams", [])
-    container = data.get("format", {})
-    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    still = container.get("format_name", "").startswith(("image2", "gif")) or (
-        container.get("format_name", "").endswith("_pipe")
-    )
-    video = any(
-        s.get("codec_type") == "video"
-        and not s.get("disposition", {}).get("attached_pic")
-        for s in streams
-    )
-    try:
-        duration = float(container["duration"])
-    except (KeyError, ValueError):
-        duration = None
+    data = json.loads(_run(60, "probe", str(path)))
+    name = data["format"]
+    still = name.startswith(("image2", "gif")) or name.endswith("_pipe")
     return Probe(
-        format=container.get("format_name", ""),
-        duration=duration,
-        audio_codec=audio.get("codec_name") if audio else None,
-        has_video=video and not still,
+        format=name,
+        duration=data["duration"],
+        audio_codec=data["audio_codec"],
+        has_video=data["video"] and not still,
     )
 
 
-def convert(source: Path, target: Path, *options: str, seek: float = 0.0) -> None:
-    seeking = ["-ss", f"{seek:.2f}"] if seek else []
-    _run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            *seeking,
-            *INPUT_GUARD,
-            "-i",
-            str(source),
-        ]
-        + [*options, str(target)],
-        timeout=3600,
-    )
+def extract_audio(source: Path, target: Path, *, copy: bool) -> None:
+    mode = "copy" if copy else "encode"
+    _run(3600, "audio", str(source), str(target), mode)
+
+
+def picture(
+    source: Path, target: Path, *, seek: float = 0.0, max_width: int = 0
+) -> None:
+    _run(600, "picture", str(source), str(target), f"{seek:.2f}", str(max_width))

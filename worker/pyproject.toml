@@ -7,13 +7,22 @@ dependencies = [
     "ctranslate2==4.9.4",
     "fastapi==0.168.4",
     "faster-whisper==1.2.1",
-    "nvidia-cublas-cu12==12.9.2.10",
+    # Newer releases have no wheel for Intel Macs; everywhere else keeps the newer one.
+    "onnxruntime>=1.14,<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "onnxruntime>=1.32; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "python-multipart>=0.0.37",
     "uvicorn==0.58.0",
     "yt-dlp[curl-cffi,default]==2026.12.12",
 ]
 
+[tool.uv]
+# The installer leaves "nvidia" out on computers without an NVIDIA card.
+default-groups = ["dev", "nvidia"]
+
 [dependency-groups]
+nvidia = [
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+]
 dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",

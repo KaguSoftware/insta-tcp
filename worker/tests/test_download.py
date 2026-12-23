@@ -6,6 +6,7 @@ import subprocess
 import urllib.error
 from pathlib import Path
 
+import av
 import pytest
 from yt_dlp.utils import DownloadError
 
@@ -309,3 +310,36 @@ def test_upload_without_audio_or_not_media(clips, tmp_path):
 )
 def test_local_and_network_failures(exc, code):
     assert errors_map.from_exception(exc).code == code
+
+
+def test_converted_audio_keeps_surround_and_timing(tmp_path):
+    source = tmp_path / "six.mkv"
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", TONE, "-t", "2"]
+    subprocess.run([*command, "-ac", "6", "-c:a", "ac3", str(source)], check=True)
+    target = tmp_path / "six.m4a"
+    ffmpeg.extract_audio(source, target, copy=False)
+    with av.open(str(target)) as result:
+        assert result.streams.audio[0].codec_context.channels == 6
+        # No leftover encoder warm-up, which would shift every word by 23 ms.
+        assert result.duration / av.time_base == pytest.approx(2.0, abs=0.01)
+
+
+def test_damaged_audio_still_converts(tmp_path):
+    source = make(tmp_path / "bad.ac3", TONE)
+    data = bytearray(source.read_bytes())
+    data[len(data) // 3 : len(data) // 3 + 600] = b"Z" * 600
+    source.write_bytes(data)
+    item = download.probe_upload(source, "bad.ac3")
+    assert item.audio_path.suffix == ".m4a" and item.audio_path.stat().st_size
+
+
+@pytest.mark.parametrize(("turn", "portrait"), [("0", False), ("90", True)])
+def test_thumbnail_is_upright_and_sized(tmp_path, turn, portrait):
+    flat = make(tmp_path / "flat.mp4", "testsrc=s=1280x720:r=10", TONE)
+    clip = tmp_path / "turned.mp4"
+    command = ["ffmpeg", "-v", "error", "-y", "-display_rotation", turn, "-i"]
+    subprocess.run([*command, str(flat), "-c", "copy", str(clip)], check=True)
+    item = download.probe_upload(clip, "turned.mp4")
+    with av.open(str(item.thumbnail_path)) as image:
+        codec = image.streams.video[0].codec_context
+        assert (codec.width, codec.height) == ((720, 1280) if portrait else (720, 406))

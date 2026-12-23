@@ -1,6 +1,7 @@
 """Speech to text, on the GPU when possible and on the CPU otherwise."""
 
 import logging
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +16,8 @@ __all__ = ["Segment", "Word", "release", "run"]
 
 # No free-VRAM check: int8 on the GPU works with far less than it appears to need.
 DEVICES = (("cuda", "int8_float16"), ("cpu", "int8"))
+if sys.platform == "darwin":  # there is no CUDA on a Mac to try first
+    DEVICES = DEVICES[1:]
 
 log = logging.getLogger(__name__)
 _process = ModelProcess()

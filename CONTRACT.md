@@ -91,7 +91,7 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 | `rate_limited` | Instagram is throttling or asking for a login |
 | `extractor_outdated` | yt-dlp could not read the page; updating may help |
 | `network` | no connection or timeout |
-| `unsupported_file` | ffprobe finds no audio in an uploaded file, or it is not media |
+| `unsupported_file` | no audio is found in an uploaded file, or it is not media |
 | `file_too_large` | upload over 2 GB |
 | `model_download_failed` | speech model could not be fetched |
 | `transcription_failed` | the engine failed on GPU and CPU |

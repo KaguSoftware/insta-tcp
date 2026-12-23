@@ -44,7 +44,7 @@ def save(url: str | None, target: Path) -> Path | None:
             target.write_bytes(data)
         else:
             raw.write_bytes(data)
-            ffmpeg.convert(raw, target, "-frames:v", "1")
+            ffmpeg.picture(raw, target)
     except (requests.RequestsError, ffmpeg.FfmpegError, OSError):
         log.warning("could not save the thumbnail", exc_info=True)
         return None

@@ -207,12 +207,8 @@ def probe_upload(path: Path, original_name: str) -> MediaItem:
     if probe.has_video:
         cover = path.with_name("thumb-1.jpg")
         try:
-            ffmpeg.convert(
-                path,
-                cover,
-                "-map", "0:V:0", "-frames:v", "1", "-vf", "scale='min(720,iw)':-2",
-                seek=min(1.0, (probe.duration or 0) / 10),
-            )  # fmt: skip
+            seek = min(1.0, (probe.duration or 0) / 10)
+            ffmpeg.picture(path, cover, seek=seek, max_width=720)
         except ffmpeg.FfmpegError:
             cover = None
         if cover and not cover.is_file():

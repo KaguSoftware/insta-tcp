@@ -14,10 +14,6 @@ if errorlevel 1 call :missing "pnpm" "npm install -g pnpm@10"
 :have_pnpm
 where uv >nul 2>nul
 if errorlevel 1 call :missing "uv (runs the Python part)" "winget install astral-sh.uv"
-where ffmpeg >nul 2>nul
-if errorlevel 1 call :missing "ffmpeg" "winget install Gyan.FFmpeg"
-where ffprobe >nul 2>nul
-if errorlevel 1 call :missing "ffprobe (part of ffmpeg)" "winget install Gyan.FFmpeg"
 if defined MISSING goto install_first
 
 set "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"

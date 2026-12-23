@@ -43,6 +43,9 @@ def fake_child(tmp_path, monkeypatch):
     monkeypatch.setattr(
         transcribe._process, "command", [sys.executable, "-I", str(script)]
     )
+    # Both devices everywhere, so the fallback is tested on a Mac too.
+    devices = (("cuda", "int8_float16"), ("cpu", "int8"))
+    monkeypatch.setattr(transcribe, "DEVICES", devices)
     monkeypatch.setattr(models, "ensure", lambda name, on_progress: tmp_path / name)
     transcribe.release()
     yield

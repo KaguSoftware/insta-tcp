@@ -27,12 +27,5 @@ def make_playable(source: Path, probe: ffmpeg.Probe, stem: Path) -> Path:
     target = stem.with_suffix(".m4a")
     if target == source:
         target = stem.with_name(f"{stem.name}-playback.m4a")
-    codec = (
-        ["-c:a", "copy"]
-        if probe.audio_codec == "aac"
-        else ["-c:a", "aac", "-b:a", "128k"]
-    )
-    ffmpeg.convert(
-        source, target, "-map", "0:a:0", "-vn", *codec, "-movflags", "+faststart"
-    )
+    ffmpeg.extract_audio(source, target, copy=probe.audio_codec == "aac")
     return target
