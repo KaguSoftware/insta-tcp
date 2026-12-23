@@ -29,12 +29,22 @@ function Save-Picture($name) {
     $canvas = [Drawing.Graphics]::FromImage($image)
     $canvas.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
     $image.Save((Join-Path $Pictures ('{0:d2}-{1}.png' -f $script:shot, $name)))
+    # TEMPORARY: small copy in the log
+    $small = New-Object Drawing.Bitmap $image, 1024, ([int](1024 * $area.Height / $area.Width))
+    $memory = New-Object IO.MemoryStream
+    $small.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+    Write-Host "PICTURE $name $([Convert]::ToBase64String($memory.ToArray()))"
     $canvas.Dispose()
     $image.Dispose()
 }
 
 function Fail($what) {
     Save-Picture 'failed'
+    foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll($children, $anything)) {
+        try { Write-Host ('  on screen: {0} [{1}] process {2}' -f $window.Current.Name, $window.Current.ClassName, $window.Current.ProcessId) } catch { }
+    }
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'insa-url' } |
+        ForEach-Object { Write-Host "  running: $($_.ProcessId) $($_.CommandLine)" }
     Get-Content -LiteralPath "$install\setup.log" -Tail 40 -ErrorAction SilentlyContinue | Out-Host
     throw $what
 }
@@ -52,7 +62,7 @@ function Wait-For($what, [int]$seconds, [scriptblock]$test) {
 # Only windows a person can see.
 function Find-Window($title) {
     foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll($children, $anything)) {
-        $about = $window.Current
+        try { $about = $window.Current } catch { continue }   # it closed just now
         if ($about.Name -eq $title -and $about.ClassName -like 'WindowsForms*' -and -not $about.IsOffscreen) { return $window }
     }
 }
