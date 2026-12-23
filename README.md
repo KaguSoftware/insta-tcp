@@ -12,7 +12,7 @@ insa-url turns Instagram videos and carousels, and audio or video files you alre
 ## What it does
 
 - Takes up to 50 Instagram links at once, or up to 50 audio and video files of 2 GB each. You can also drop files or links onto the window.
-- Reads the text on every slide of a carousel, keeps the pictures, and copies both together. This is newer than version 0.1.0: until the next release, [run it from the code](#run-it-from-the-code) to use it.
+- Reads the text on every slide of a carousel, keeps the pictures, and copies both together.
 - Writes the transcript in the spoken language, detected automatically, and shows lines as they are recognised.
 - Translates a transcript into English when you choose **English** above it.
 - Plays the audio with the spoken sentence highlighted. Click a sentence to play from there. **Follow along** scrolls with it.
