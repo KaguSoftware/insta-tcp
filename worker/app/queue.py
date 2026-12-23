@@ -122,6 +122,7 @@ class Queue:
         self.purge_after = purge_after
         self.lock = threading.RLock()
         self.running: Token | None = None
+        self.live: dict | None = None  # lines of the running job, for late subscribers
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -242,7 +243,7 @@ class Queue:
 
     def snapshot(self) -> dict:
         jobs = [job.model_dump(by_alias=True) for job in self.db.snapshot_jobs()]
-        return {"jobs": jobs, "model": self.model_states()}
+        return {"jobs": jobs, "model": self.model_states(), "live": self.live}
 
     # Actions
 
@@ -427,6 +428,7 @@ class Queue:
         finally:
             with self.lock:
                 self.running = None
+                self.live = None
 
     def _cancelled(self, token: Token) -> bool:
         return token.cancel.is_set() or self._stop.is_set()
@@ -595,6 +597,13 @@ class Queue:
             with self.lock:
                 if not self._cancelled(token):
                     data = to_segment(segment).model_dump()
+                    # A fresh dict each time: snapshots may still be holding the old one.
+                    heard = self.live["segments"] if self.live else []
+                    self.live = {
+                        "jobId": token.job_id,
+                        "lang": lang,
+                        "segments": [s for s in heard if s["id"] < data["id"]] + [data],
+                    }
                     self.hub.publish(
                         "segment",
                         {"jobId": token.job_id, "lang": lang, "segment": data},

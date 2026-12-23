@@ -1,24 +1,51 @@
 # Design
 
-**A blank page that fills with words.** No sidebar, no dashboard, no cards. One field, a plain list, and a transcript that reads like an article. Premium comes from restraint: spacing, type and timing. The mascot is the only cartoon on the page and the only thing with personality.
+**A blank page that fills with words.** One field, a library beside it, and a transcript that reads like an article. No dashboard, no cards. Premium comes from restraint: spacing, type and timing. The mascot is the only cartoon on the page and the only thing with personality.
 
 **It should feel like a Kindle in dark mode.** Dark is the default theme: a dim near-black page, warm grey text that never reaches white, no glow, no colour, nothing asking for attention. You forget the app and read.
 
 ## Rules
 - Two typefaces with separate jobs. Literata (`font-read`) for everything the video said and for transcript titles. Atkinson Hyperlegible Next (`font-body`) for the interface around it. Hierarchy comes from size, weight (400, 500, 650) and space.
-- Neutral tokens from `globals.css` only. One filled button per view. No outlines around things, no gradients, no badges, chips, coloured status pills or icon-in-a-circle. Shadow only on the field, menus, dialogs and the player.
+- Neutral tokens from `globals.css` only. One filled button per view, for the thing people came to do. No outlines around things, no gradients, no badges, chips, coloured status pills or icon-in-a-circle. Shadow only on the field, menus, dialogs and the player.
 - Separate with space first, then one `--line`. Never box a list.
-- Prefer a word to an icon. Icons appear only where a word would be silly (play, close, search, clear), 20px, 1.75px stroke, no fill accents.
+- Actions look like buttons. Anything clickable has a resting shape, an icon plus a word, or sits in an obvious list. Plain grey text is for information only, never for an action. Nothing important appears only on hover.
 - Left aligned, one column, 640px wide, generous top margin. Transcript body about 21px on 1.62 leading.
 - Every control is custom, including scrollbars, menus, the player, tooltips and focus rings. Radix for behaviour only.
 - Motion: critically damped springs, 0.3 to 0.4 s, interruptible, transform and opacity. Press feedback at pointer-down. Bounce only on the mascot. No entrance animations on load. Reduced motion becomes short fades.
 - Nothing shifts layout by itself. Sentence case. Plain words. No emoji, no exclamation marks.
 
+## Navigation
+Everything is at most two clicks away, and people always see where they are and how to leave.
+
+**Sidebar** (from 1024px, 272px wide, always there, can be collapsed; the choice is remembered). Top to bottom: the cat's head and "insa-url", which go home; **New transcript**, a full-width secondary button; search (Ctrl K); then the library, newest first under Today, Yesterday, Earlier this week, and months. Each entry has a small cover, a two-line title, and one line of details: author and length, or the stage and a progress hairline while it runs, or "Failed" in the danger colour. The open transcript is clearly marked. A more button on every entry, always visible and quiet, holds Copy text, Open original, Retry or Cancel, Delete. The library scrolls by itself; the rest stays put. It sits on `--ground` with one `--line` at its edge.
+
+**Below 1024px** a top bar holds a Library button (icon and word), the cat, and New. Library opens the same list in a drawer from the left.
+
+**Shortcuts** work everywhere they make sense, never while typing, and are never required. Shown in tooltips and menus; `?` or "Keyboard shortcuts" at the foot of the sidebar opens the full list.
+Anywhere: Ctrl K or / search, N new, Ctrl B show or hide the sidebar, Alt Up and Alt Down previous and next transcript, ? list, Esc close. On a transcript: Space play, Left and Right 5 seconds, C copy, E export, T times, O original or English, F follow along, Delete with undo. In the library: Up, Down, Enter.
+
 ## Screens
-**Home `/`**: the mascot sits on the top edge of the field. The field takes one or many links, or a dropped or chosen file anywhere in the window. Below it, one list, newest first: title left, duration right. A running item shows its stage in words and a hairline progress line on the row's own separator. A failed item shows what happened and what to do, with Retry. Search appears once there are more than eight items. Row actions (delete, retry, cancel) show on hover, focus or, on touch, always as one quiet menu.
+**New (`/`)**: the page belongs to one job. The cat sits on the field, a little above centre on a wide screen and near the top on a phone. In the field: the text, and **Transcribe**, the one filled button. Under it two visible secondary buttons with icons, **Paste link** (reads the clipboard in one click) and **Choose a file** (on a phone they are side by side, equal width, 48px high), then one reserved line that says files can be dropped anywhere or says what went wrong. While videos are running they appear below as "In progress" with stage, progress and Cancel. Below 1024px, where the sidebar is hidden, the three newest transcripts follow as "Recent" with a **See all** button that opens the library drawer. With an empty library, three short plain steps say how it works.
 
-**Transcript `/t/<id>`**: title, one meta line, then paragraphs. Submitting a single link goes straight here, and the words arrive live with the mascot sitting at the end of the text, listening. This is the memorable moment; spend the craft here. When done, clicking any sentence plays from it and the spoken sentence gets a quiet `--mark` behind it. Actions are words: Copy, Export, Show times, English. A small floating player holds play, position and speed. The post's caption sits behind a "Caption" disclosure.
+**Transcript (`/t/<id>`)**: title, one line of facts, then one toolbar, in order of use: **Copy** (the filled button), **Export** (menu), **Play**, then the Original / English switch when the video is not in English, and at the far end **Aa** and **more** (Open original post, Show caption, Delete). All icon plus word at 40px, except Aa and more. The toolbar sticks to the top while reading, together with a shortened title, in one 56px strip. Then the transcript. Submitting a single link goes straight here and the words arrive live, with the cat at the end of the text, listening. When done, clicking a sentence plays from it and the spoken sentence gets a quiet `--mark`.
 
-**Empty, error, not found**: the mascot plus one sentence and one action.
+**Player**: appears after Play is pressed, as a strip docked to the bottom of the reading area. It takes its own space and never covers text: play or pause, back and forward 5 seconds, the track, time, speed, Follow along, and close.
 
-**The Aa menu**: one quiet "Aa" button in the top corner of both screens, like an e-reader. It holds text size (five steps, applied to the transcript through a `--read-size` variable, stored locally) and theme (Dark, Light, System). Nothing else is a setting.
+**Aa**: text size (five steps), Show times, and theme (Dark, Light, System). It lives in the toolbar on a transcript and at the foot of the sidebar elsewhere.
+
+**Empty, error, not found**: the cat, one sentence, and one filled button that solves it.
+
+## Motion
+Animation is part of the design. Each one explains a change; together they feel like one calm hand. Springs, critically damped, 0.25 to 0.4 s, interruptible, transform and opacity only.
+- **Opening a transcript:** its cover and title travel from the library row to the page (View Transitions); going back reverses it. Moving to the next or previous one slides a little in that direction.
+- **A new link:** the row grows into the library from the field, and the cat pounces on it.
+- **Live words:** each line fades in like ink settling. When the job finishes, the progress line closes, the toolbar's actions come in, and the cat stretches and lies down.
+- **Lists:** adding, deleting and undoing make the other rows slide to their new place.
+- **Controls:** press on pointer-down; Copy's icon draws into a check; play and pause morph; segmented controls slide their marker; the spoken sentence's mark glides from line to line.
+- **Panels:** sidebar, drawer, menus, dialogs and player come from where they live and leave the same way.
+- **The cat** is the only thing that bounces.
+Nothing loops except the cat, nothing plays on load, and nothing delays an action. Reduced motion turns movement into short fades.
+
+## Phone access
+"Use on your phone" sits at the foot of the sidebar, with a phone icon. It opens a dialog: a switch, one sentence on what it does, then a QR code drawn by us, the address in plain text, the time left, and the paired phones with a Remove button each. The phone sees the same app, installable to the home screen, with a "Connected to your PC" note only when the connection is lost.
+

@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from app.api.common import QueueDep, bad_request
 from app.errors import AppError
@@ -191,8 +192,12 @@ def admit(queue: Queue, uploads: list[Upload]) -> Created:
     return result
 
 
-@router.post("/api/jobs/upload", status_code=201)
-async def upload(request: Request, queue: QueueDep) -> Created:
+@router.post("/api/jobs/upload", status_code=201, response_model=Created)
+async def upload(request: Request, queue: QueueDep) -> Created | Response:
     limit = request.app.state.max_upload
-    uploads = await receive(request, queue.media, limit)
+    try:
+        uploads = await receive(request, queue.media, limit)
+    except ClientDisconnect:
+        # The upload was cancelled. Nobody is left to read this answer.
+        return Response(status_code=400)
     return await run_in_threadpool(admit, queue, uploads)

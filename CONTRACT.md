@@ -71,9 +71,9 @@ Each message is `event: <name>` plus a JSON `data:` line.
 
 | Event | Data |
 |---|---|
-| `snapshot` | `{ jobs: Job[], model }`, sent first on every connection: active jobs plus the 50 newest |
+| `snapshot` | `{ jobs: Job[], model, live: { jobId, lang, segments: Segment[] } \| null }`, sent first on every connection: active jobs plus the 50 newest, and the lines heard so far in the running job |
 | `job` | `Job`, on every change; progress limited to about 5 per second per job |
-| `segment` | `{ jobId, lang: "original" \| "english", segment: Segment }`, live as each line is recognised |
+| `segment` | `{ jobId, lang: "original" \| "english", segment: Segment }`, live as each line is recognised. Ids rise by one; a lower id than the last means the run started over, so drop that line and all after it |
 | `removed` | `{ id }` |
 | `model` | `{ name: "transcribe" \| "translate", state: ModelState, progress: number \| null }` |
 
@@ -142,3 +142,25 @@ A cancelled call raises `app.errors.Cancelled`.
 `data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. Media lives in `data/media/<job id>/`, models in `models/<name>/`.
 
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
+
+## Phone access
+The user's own phone can use the app while this PC does the work. The web server and worker stay on 127.0.0.1. A separate gateway, started by the runner, is the only thing that listens on the network.
+
+- **Off by default.** Turned on and off in the app; the choice is remembered. Off means nothing listens and open phone connections are cut at once.
+- **Binding:** one private IPv4 address of this PC (home Wi-Fi or Tailscale), port 3010. Never 0.0.0.0, never a public address.
+- **Only the network it was turned on for.** The router's hardware address plus the subnet are remembered (a Tailscale address counts as its own network). On another network, or one that cannot be identified, nothing listens, `error` (code `network`) says it is paused, and `PUT { enabled: true }` turns it on there.
+- **Pairing:** the app shows a QR code holding `http://<address>:3010/pair#<code>`. The code is random (at least 128 bits), works once, lasts 5 minutes, and stays in the fragment so it never reaches a log. The pairing page posts it and gets a session cookie: random 256-bit token, HttpOnly, SameSite=Strict, 90 days. Only a hash of the token is stored, in `data/devices.json`.
+- **Everything else needs that cookie**, pages and assets included. Without it: the pairing page or 401, with no version, titles or other hints. Failed attempts are rate limited.
+- **Checks:** the Host must be the exact address and port (this stops DNS rebinding); writes need a matching Origin and `X-Insa: 1`. The gateway then rewrites Host and Origin for 127.0.0.1:3000 and strips the cookie. Streaming, uploads and Range requests pass through unbuffered.
+- **A phone cannot manage access:** `/api/remote*` is refused through the gateway.
+
+| Local only, through 127.0.0.1:3000 | Body | Answer |
+|---|---|---|
+| `GET /api/remote` | | `Remote` |
+| `PUT /api/remote` | `{ enabled: boolean, address?: string }` | `Remote` |
+| `POST /api/remote/code` | | `{ url, expiresAt }`; replaces any unused code |
+| `DELETE /api/remote/devices/{id}` | | `Remote`; the device is cut off at once |
+
+`Remote`: `{ enabled, address: string or null, addresses: { address, label }[], port, devices: { id, name, pairedAt, lastSeenAt }[], error: ApiError or null }`
+
+Traffic on the home network is plain HTTP, so the app says to use it on a network you trust. Tailscale addresses are encrypted by Tailscale. Browsers do not allow clipboard reading on plain HTTP, so Paste link is hidden there and Copy uses a fallback.

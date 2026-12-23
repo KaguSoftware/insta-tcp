@@ -46,6 +46,11 @@ def close_on_signal(hub: Hub):
     return undo
 
 
+def warm_up() -> None:
+    """Load yt-dlp early: it takes seconds, and the first link would have to wait for it."""
+    from app import download  # noqa: F401
+
+
 def create_app(
     *,
     data: Path | None = None,
@@ -66,6 +71,8 @@ def create_app(
             db, app.state.hub, engine or Engine(), data / "media", purge_after
         )
         app.state.queue.start(run_queue)
+        if engine is None:
+            threading.Thread(target=warm_up, daemon=True).start()
         undo = close_on_signal(app.state.hub)
         try:
             yield

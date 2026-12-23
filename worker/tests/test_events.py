@@ -2,7 +2,7 @@ import asyncio
 import json
 
 from app.events import Hub, stream
-from tests.conftest import Api
+from tests.conftest import Api, wait_for
 
 
 def parse(message):
@@ -64,3 +64,15 @@ def test_ping():
         await events.aclose()
 
     asyncio.run(run())
+
+
+def test_snapshot_carries_the_lines_heard_so_far(client, engine):
+    queue = client.app.state.queue
+    engine.block = True
+    job_id = Api(client).add()
+    assert engine.started.wait(5)
+    live = queue.snapshot()["live"]
+    assert (live["jobId"], live["lang"]) == (job_id, "original")
+    assert [s["text"] for s in live["segments"]] == ["Merhaba dünya"]
+    engine.go.set()
+    wait_for(lambda: queue.snapshot()["live"] is None)
