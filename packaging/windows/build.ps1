@@ -42,84 +42,13 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install.ps1'), (Join-Path $PSSc
 & "$system\tar.exe" -a -cf (Join-Path $files 'payload.zip') -C $payload .
 if ($LASTEXITCODE) { throw 'Packing failed.' }
 
-# IExpress, part of Windows, wraps these files into one that runs on double-click.
+# setup.cs with these files inside makes one file that runs on double-click.
 $exe = Join-Path $Out 'insa-url-windows.exe'
 if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
-$sed = Join-Path $Out 'installer.sed'
-@"
-[Version]
-Class=IEXPRESS
-SEDVersion=3
-[Options]
-PackagePurpose=InstallApp
-ShowInstallProgramWindow=1
-HideExtractAnimation=0
-UseLongFileName=1
-InsideCompressed=0
-CAB_FixedSize=0
-CAB_ResvCodeSigning=0
-RebootMode=N
-InstallPrompt=
-DisplayLicense=
-FinishMessage=
-TargetName=$exe
-FriendlyName=insa-url setup
-AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install.ps1
-PostInstallCmd=<None>
-AdminQuietInstCmd=
-UserQuietInstCmd=
-SourceFiles=SourceFiles
-[SourceFiles]
-SourceFiles0=$files\
-[SourceFiles0]
-%FILE0%=
-%FILE1%=
-%FILE2%=
-%FILE3%=
-%FILE4%=
-[Strings]
-FILE0="payload.zip"
-FILE1="install.ps1"
-FILE2="ui.ps1"
-FILE3="insa-url.ico"
-FILE4="logo-dark.png"
-"@ | Set-Content -LiteralPath $sed -Encoding Default
-# IExpress returns at once and reports nothing, so wait for it and look for the file.
-Start-Process -FilePath "$system\iexpress.exe" -ArgumentList '/N', '/Q', "`"$sed`"" -Wait
-if (-not (Test-Path -LiteralPath $exe)) { throw 'IExpress did not produce the installer.' }
-Remove-Item -LiteralPath $sed
-
-# IExpress always gives its own icon, so ours is written into the file afterwards.
-Add-Type -Namespace Insa -Name Resources -MemberDefinition @'
-[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-public static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
-[DllImport("kernel32.dll", SetLastError = true)]
-public static extern bool UpdateResource(IntPtr handle, IntPtr type, IntPtr name, ushort language, byte[] data, int size);
-[DllImport("kernel32.dll", SetLastError = true)]
-public static extern bool EndUpdateResource(IntPtr handle, bool discard);
-'@
-function Set-ExeIcon($target, $source) {
-    $bytes = [IO.File]::ReadAllBytes($source)
-    $count = [BitConverter]::ToUInt16($bytes, 4)
-    $group = New-Object Collections.Generic.List[byte]
-    $group.AddRange([byte[]]$bytes[0..5])
-    $handle = [Insa.Resources]::BeginUpdateResource($target, $false)
-    if ($handle -eq [IntPtr]::Zero) { throw 'Could not open the installer to add its icon.' }
-    for ($index = 0; $index -lt $count; $index++) {
-        $entry = 6 + 16 * $index
-        $size = [BitConverter]::ToInt32($bytes, $entry + 8)
-        $offset = [BitConverter]::ToInt32($bytes, $entry + 12)
-        $image = New-Object byte[] $size
-        [Array]::Copy($bytes, $offset, $image, 0, $size)
-        $id = 200 + $index
-        # RT_ICON = 3, language 1033
-        if (-not [Insa.Resources]::UpdateResource($handle, [IntPtr]3, [IntPtr]$id, 1033, $image, $size)) { throw 'Could not add an icon.' }
-        $group.AddRange([byte[]]$bytes[$entry..($entry + 11)])
-        $group.AddRange([BitConverter]::GetBytes([uint16]$id))
-    }
-    # RT_GROUP_ICON = 14. Explorer shows the group with the lowest number.
-    if (-not [Insa.Resources]::UpdateResource($handle, [IntPtr]14, [IntPtr]1, 1033, $group.ToArray(), $group.Count)) { throw 'Could not add the icon.' }
-    if (-not [Insa.Resources]::EndUpdateResource($handle, $false)) { throw 'Could not save the icon.' }
-}
-Set-ExeIcon $exe $icon
+$compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe", "/win32icon:$icon",
+    "/win32manifest:$(Join-Path $PSScriptRoot 'setup.manifest')", '/reference:System.Windows.Forms.dll')
+foreach ($file in Get-ChildItem -LiteralPath $files -File) { $options += "/resource:$($file.FullName),$($file.Name)" }
+& $compiler @options (Join-Path $PSScriptRoot 'setup.cs') | Out-Host
+if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $exe)) { throw 'Compiling the setup file failed.' }
 '{0}  ({1:N0} MB)' -f $exe, ((Get-Item -LiteralPath $exe).Length / 1MB)

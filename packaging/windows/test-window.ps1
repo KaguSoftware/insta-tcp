@@ -49,8 +49,7 @@ function Wait-For($what, [int]$seconds, [scriptblock]$test) {
     Fail "Did not happen within $seconds seconds: $what"
 }
 
-# Only windows a person can see. IExpress shows one with the same title while unpacking,
-# so ours is told apart by its class.
+# Only windows a person can see.
 function Find-Window($title) {
     foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll($children, $anything)) {
         $about = $window.Current
