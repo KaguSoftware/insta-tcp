@@ -1,0 +1,256 @@
+"""SQLite storage: one connection per thread, short explicit transactions."""
+
+import json
+import re
+import sqlite3
+import threading
+import time
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.schemas import Job, Segment
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    url TEXT,
+    item_index INTEGER,
+    item_count INTEGER,
+    status TEXT NOT NULL,
+    progress REAL,
+    title TEXT,
+    author TEXT,
+    caption TEXT,
+    duration REAL,
+    language TEXT,
+    device TEXT,
+    translation TEXT NOT NULL DEFAULT 'none',
+    translation_progress REAL,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    queued_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    deleted_at REAL,
+    audio_file TEXT,
+    thumbnail_file TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_newest ON jobs (created_at DESC);
+CREATE TABLE IF NOT EXISTS segments (
+    job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    lang TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    start REAL NOT NULL,
+    "end" REAL NOT NULL,
+    text TEXT NOT NULL,
+    words TEXT NOT NULL,
+    PRIMARY KEY (job_id, lang, idx)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (
+    job_id UNINDEXED, title, author, caption, text,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+"""
+
+ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running'))"
+NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
+
+# Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
+# from i. Folding both sides lets "kirmizi" find "kırmızı" and "istanbul" find "İstanbul".
+_TURKISH_I = str.maketrans({"ı": "i", "İ": "i"})
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def fold(text: str | None) -> str:
+    return unicodedata.normalize("NFC", text or "").translate(_TURKISH_I)
+
+
+def match_query(q: str) -> str | None:
+    """Turn free text into an FTS5 query of quoted prefix terms, so no input is syntax."""
+    terms = [
+        t
+        for t in re.split(r"\s+", fold(q).replace("\0", " "))
+        if any(map(str.isalnum, t))
+    ]
+    return " ".join('"' + t.replace('"', '""') + '"*' for t in terms) or None
+
+
+def to_job(row: sqlite3.Row) -> Job:
+    data = dict(row)
+    data["error"] = json.loads(data["error"]) if data["error"] else None
+    data["has_audio"] = bool(data["audio_file"])
+    data["has_thumbnail"] = bool(data["thumbnail_file"])
+    return Job.model_validate(data, by_name=True)
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+
+    def open(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn.executescript(SCHEMA)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            # check_same_thread is off only so close() can run from the shutdown thread.
+            conn = sqlite3.connect(
+                self.path, isolation_level=None, timeout=10, check_same_thread=False
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            self._local.conn = conn
+            with self._lock:
+                self._all.append(conn)
+        return conn
+
+    def close(self) -> None:
+        with self._lock:
+            for conn in self._all:
+                conn.close()
+            self._all.clear()
+            self._local = threading.local()
+
+    @contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        conn = self.conn
+        if conn.in_transaction:
+            yield conn
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+
+    def insert(self, **fields: object) -> None:
+        stamp = now()
+        row = {"created_at": stamp, "updated_at": stamp, "queued_at": stamp} | fields
+        names = ", ".join(row)
+        marks = ", ".join("?" * len(row))
+        with self.tx() as conn:
+            conn.execute(
+                f"INSERT INTO jobs ({names}) VALUES ({marks})", list(row.values())
+            )
+            self.reindex(str(row["id"]))
+
+    def update(self, job_id: str, **fields: object) -> None:
+        if isinstance(fields.get("error"), dict):
+            fields["error"] = json.dumps(fields["error"])
+        fields["updated_at"] = now()
+        sets = ", ".join(f"{name} = ?" for name in fields)
+        with self.tx() as conn:
+            conn.execute(
+                f"UPDATE jobs SET {sets} WHERE id = ?", [*fields.values(), job_id]
+            )
+            if fields.keys() & {"title", "author", "caption"}:
+                self.reindex(job_id)
+
+    def row(self, job_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM jobs WHERE id = ?", [job_id]).fetchone()
+
+    def rows(self, where: str, args: tuple = ()) -> list[sqlite3.Row]:
+        return self.conn.execute(f"SELECT * FROM jobs WHERE {where}", args).fetchall()
+
+    def list_jobs(self, q: str, limit: int, offset: int) -> tuple[list[Job], int]:
+        where, args = "deleted_at IS NULL", []
+        if q.strip():
+            query = match_query(q)
+            if query is None:
+                return [], 0
+            where += " AND id IN (SELECT job_id FROM search WHERE search MATCH ?)"
+            args.append(query)
+        total = self.conn.execute(
+            f"SELECT count(*) FROM jobs WHERE {where}", args
+        ).fetchone()[0]
+        page = self.rows(f"{where} {NEWEST} LIMIT ? OFFSET ?", (*args, limit, offset))
+        return [to_job(row) for row in page], total
+
+    def snapshot_jobs(self) -> list[Job]:
+        rows = self.rows(
+            f"deleted_at IS NULL AND ({ACTIVE} OR id IN "
+            f"(SELECT id FROM jobs WHERE deleted_at IS NULL {NEWEST} LIMIT 50)) {NEWEST}"
+        )
+        return [to_job(row) for row in rows]
+
+    def segments(self, job_id: str, lang: str) -> list[Segment]:
+        rows = self.conn.execute(
+            "SELECT * FROM segments WHERE job_id = ? AND lang = ? ORDER BY idx",
+            [job_id, lang],
+        )
+        return [
+            Segment(
+                id=r["idx"],
+                start=r["start"],
+                end=r["end"],
+                text=r["text"],
+                words=json.loads(r["words"]),
+            )
+            for r in rows
+        ]
+
+    def replace_segments(self, job_id: str, lang: str, segments: list[Segment]) -> None:
+        with self.tx() as conn:
+            conn.execute(
+                "DELETE FROM segments WHERE job_id = ? AND lang = ?", [job_id, lang]
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO segments VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (job_id, lang, s.id, s.start, s.end, s.text,
+                     json.dumps([w.model_dump() for w in s.words]))
+                    for s in segments
+                ],
+            )  # fmt: skip
+            self.reindex(job_id)
+
+    def clear_segments(self, job_id: str) -> None:
+        with self.tx() as conn:
+            conn.execute("DELETE FROM segments WHERE job_id = ?", [job_id])
+            self.reindex(job_id)
+
+    def reindex(self, job_id: str) -> None:
+        with self.tx() as conn:
+            conn.execute("DELETE FROM search WHERE job_id = ?", [job_id])
+            job = self.row(job_id)
+            if job is None:
+                return
+            lines = conn.execute(
+                "SELECT text FROM segments WHERE job_id = ? ORDER BY lang DESC, idx",
+                [job_id],
+            )
+            conn.execute(
+                "INSERT INTO search VALUES (?, ?, ?, ?, ?)",
+                [job_id, fold(job["title"]), fold(job["author"]), fold(job["caption"]),
+                 fold("\n".join(line["text"] for line in lines))],
+            )  # fmt: skip
+
+    def expired(self, older_than: float) -> list[str]:
+        limit = time.time() - older_than
+        return [
+            r["id"]
+            for r in self.rows("deleted_at IS NOT NULL AND deleted_at <= ?", (limit,))
+        ]
+
+    def erase(self, job_id: str) -> None:
+        with self.tx() as conn:
+            conn.execute(
+                "DELETE FROM jobs WHERE id = ? AND deleted_at IS NOT NULL", [job_id]
+            )
+            self.reindex(job_id)

@@ -1,0 +1,288 @@
+"""Offline: yt-dlp, curl and Instagram are faked; ffmpeg runs on generated clips."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from yt_dlp.utils import DownloadError
+
+from app import download
+from app.engine import errors_map, links, thumbnail
+from app.errors import AppError, Cancelled
+
+
+def code_of(call, *args):
+    with pytest.raises(AppError) as caught:
+        call(*args)
+    return caught.value.code
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("https://www.instagram.com/reel/Abc_-1/?igsh=x#y", "/reel/Abc_-1"),
+        ("  http://instagram.com/reels/Abc/ ", "/reel/Abc"),
+        ("m.instagram.com/p/Abc", "/p/Abc"),
+        ("https://WWW.Instagram.com/some.user_1/reel/Abc", "/reel/Abc"),
+        ("www.instagram.com/tv/Abc", "/tv/Abc"),
+        ("https://www.instagram.com/share/reel/BAx9", "/share/reel/BAx9"),
+        ("https://www.instagram.com/share/BAx9/", "/share/BAx9"),
+    ],
+)
+def test_normalise(raw, expected):
+    assert download.normalise_url(raw) == f"https://www.instagram.com{expected}"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "hello",
+        "https://instagram.com.evil.com/p/Abc",
+        "https://evilinstagram.com/p/Abc",
+        "https://user@www.instagram.com/p/Abc",
+        "https://www.instagram.com:443/p/Abc",
+        "https://evil.com\\@www.instagram.com/p/Abc",
+        "ftp://instagram.com/p/Abc",
+        "https://[::1/p/Abc",
+        "https://instagram.com/p/A bc",
+    ],
+)
+def test_invalid(raw):
+    assert code_of(download.normalise_url, raw) == "invalid_url"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "someone", "stories/someone/123", "explore/tags/x", "reels", "reels/audio/123", "p",
+     "share", "p/a%2F..", "stories/reel/123"],
+)  # fmt: skip
+def test_unsupported(path):
+    url = f"https://www.instagram.com/{path}"
+    assert code_of(download.normalise_url, url) == "unsupported_url"
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Instagram sent an empty media response. --cookies", "private_or_removed"),
+        ("This content is only available for registered users", "private_or_removed"),
+        (
+            "redirected to the login page. You have exceeded the rate-limit",
+            "rate_limited",
+        ),
+        ("HTTP Error 429: Too Many Requests", "rate_limited"),
+        ("C429x: There is no video in this post", "image_only"),
+        ("Unable to download webpage: The read operation timed out", "network"),
+        ("Failed to resolve 'www.instagram.com' (getaddrinfo failed)", "network"),
+        ("Requested format is not available", "extractor_outdated"),
+        ("Unable to extract shared data", "extractor_outdated"),
+    ],
+)
+def test_error_mapping(text, code):
+    assert errors_map.from_text(text).code == code
+
+
+class Redirect:
+    def __init__(self, location, status=301):
+        self.status_code = status
+        self.headers = {"location": location} if location else {}
+
+
+def follow(monkeypatch, *hops):
+    requested = []
+    replies = iter(hops)
+
+    def get(url, **options):
+        assert options["allow_redirects"] is False
+        requested.append(url)
+        return next(replies)
+
+    monkeypatch.setattr(links.requests, "get", get)
+    return requested
+
+
+def resolve():
+    return links.resolve_share("https://www.instagram.com/share/x", lambda: None)
+
+
+def test_share_link_resolves(monkeypatch):
+    requested = follow(
+        monkeypatch,
+        Redirect("/share/reel/y"),
+        Redirect("https://www.instagram.com/reel/Abc/?utm=1"),
+    )
+    assert resolve() == "https://www.instagram.com/reel/Abc"
+    assert len(requested) == 2
+
+
+@pytest.mark.parametrize(
+    ("hop", "code"),
+    [
+        (Redirect("https://evil.com/p/Abc"), "unsupported_url"),
+        (Redirect("/accounts/login/?next=x"), "rate_limited"),
+        (Redirect("https://www.instagram.com/someone"), "unsupported_url"),
+        (Redirect(None, 200), "private_or_removed"),
+    ],
+)
+def test_share_link_refusals(monkeypatch, hop, code):
+    requested = follow(monkeypatch, hop)
+    assert code_of(resolve) == code
+    assert len(requested) == 1
+
+
+def test_thumbnail_hosts():
+    assert thumbnail.allowed("https://scontent-x.cdninstagram.com/a.jpg")
+    assert thumbnail.allowed("https://scontent.xx.fbcdn.net/a.jpg")
+    for url in (
+        "http://scontent.cdninstagram.com/a.jpg",
+        "https://cdninstagram.com.evil.com/a.jpg",
+        "https://evilfbcdn.net/a.jpg",
+        "https://a@scontent.fbcdn.net/a.jpg",
+    ):
+        assert not thumbnail.allowed(url)
+
+
+def make(path: Path, *inputs: str) -> Path:
+    command = ["ffmpeg", "-v", "error", "-y"]
+    for source in inputs:
+        command += ["-f", "lavfi", "-i", source]
+    subprocess.run([*command, "-t", "0.3", str(path)], check=True, timeout=30)
+    return path
+
+
+TONE = "sine=frequency=440"
+PICTURE = "color=c=red:s=64x64:r=10"
+
+
+@pytest.fixture(scope="module")
+def clips(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("clips")
+    return {
+        "sound": make(folder / "sound.mp4", PICTURE, TONE),
+        "silent": make(folder / "silent.mp4", PICTURE),
+    }
+
+
+def fake_ydl(monkeypatch, clips, post, hook_calls=1):
+    class FakeYDL:
+        def __init__(self, options):
+            assert (
+                options["cachedir"] is False and options["format"] == "bestaudio/best"
+            )
+            self.options = options
+            self.count = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def extract_info(self, url, download, process):
+            if isinstance(post, Exception):
+                raise post
+            return post
+
+        def process_ie_result(self, entry, download, extra_info):
+            self.count += 1
+            target = Path(self.options["outtmpl"]).parent / f"source-{self.count}.mp4"
+            for _ in range(hook_calls):
+                for hook in self.options["progress_hooks"]:
+                    hook(
+                        {
+                            "status": "downloading",
+                            "downloaded_bytes": 1,
+                            "total_bytes": 2,
+                        }
+                    )
+            target.write_bytes(clips[entry["clip"]].read_bytes())
+            return {"requested_downloads": [{"filepath": str(target)}]}
+
+    monkeypatch.setattr(download, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr(download.thumbnail, "save", lambda url, target: None)
+
+
+def entry(source_id, clip):
+    return {"id": source_id, "clip": clip, "formats": [{}] if clip else []}
+
+
+def fetch(tmp_path, seen=None, cancelled=lambda: False):
+    report = (seen if seen is not None else []).append
+    return download.fetch("instagram.com/p/Abc", tmp_path / "job", report, cancelled)
+
+
+def test_carousel_keeps_only_videos_with_sound(monkeypatch, clips, tmp_path):
+    post = {
+        "_type": "playlist",
+        "id": "Abc",
+        "channel": "cook",
+        "description": "\n  " + "Tomatoes " * 20 + "\nsecond line",
+        "entries": [entry("a", "sound"), entry("b", None), entry("c", "silent"),
+                    entry("d", "sound")],
+    }  # fmt: skip
+    fake_ydl(monkeypatch, clips, post)
+    seen = []
+    items = fetch(tmp_path, seen)
+    assert [(i.source_id, i.index, i.count) for i in items] == [
+        ("a", 1, 2),
+        ("d", 2, 2),
+    ]
+    assert len(items[0].title) <= 80 and items[0].title.startswith("Tomatoes")
+    assert items[0].author == "cook" and 0.2 < items[0].duration < 0.6
+    assert sorted(p.name for p in (tmp_path / "job").iterdir()) == [
+        "audio-1.m4a",
+        "audio-3.m4a",
+    ]
+    assert seen[-1] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("clip", "code"), [(None, "image_only"), ("silent", "no_audio")]
+)
+def test_nothing_to_hear(monkeypatch, clips, tmp_path, clip, code):
+    fake_ydl(monkeypatch, clips, entry("a", clip))
+    assert code_of(fetch, tmp_path) == code
+    assert not list((tmp_path / "job").iterdir())
+
+
+def test_extractor_errors_are_translated(monkeypatch, clips, tmp_path):
+    fake_ydl(
+        monkeypatch, clips, DownloadError("Instagram sent an empty media response")
+    )
+    assert code_of(fetch, tmp_path) == "private_or_removed"
+
+
+def test_cancel_from_progress_hook(monkeypatch, clips, tmp_path):
+    fake_ydl(monkeypatch, clips, entry("a", "sound"))
+    seen = []
+    with pytest.raises(Cancelled):
+        fetch(tmp_path, seen, cancelled=lambda: len(seen) > 0 and seen[-1] is None)
+
+
+@pytest.mark.parametrize(
+    ("name", "inputs", "suffix", "has_thumbnail"),
+    [
+        ("clip.mp4", (PICTURE, TONE), ".m4a", True),
+        ("voice.wav", (TONE,), ".wav", False),
+        ("voice.mp3", (TONE,), ".mp3", False),
+        ("voice.aiff", (TONE,), ".m4a", False),
+    ],
+)
+def test_upload(tmp_path, name, inputs, suffix, has_thumbnail):
+    source = make(tmp_path / name, *inputs)
+    item = download.probe_upload(source, f"C:\\holiday\\{name}")
+    assert item.title == name and item.audio_path.suffix == suffix
+    assert item.audio_path.is_file() and item.duration > 0.2
+    assert bool(item.thumbnail_path) is has_thumbnail
+
+
+def test_upload_without_audio_or_not_media(clips, tmp_path):
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"junk" * 100)
+    # A playlist could point ffmpeg at other files.
+    playlist = tmp_path / "list.mp4"
+    make(tmp_path / "other.ts", TONE)
+    playlist.write_text("#EXTM3U\n#EXTINF:1,\nother.ts\n#EXT-X-ENDLIST\n")
+    for path in (junk, playlist, clips["silent"]):
+        assert code_of(download.probe_upload, path, path.name) == "unsupported_file"
