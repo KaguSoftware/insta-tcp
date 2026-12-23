@@ -1,0 +1,174 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/logo-dark.png">
+  <img src="branding/logo-light.png" alt="insa-url" width="260">
+</picture>
+
+insa-url turns Instagram videos, and audio or video files you already have, into text. It is a web app that runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
+
+![The library, a new link field and one video in progress](docs/home.png)
+
+![A transcript with the spoken sentence highlighted and the player below](docs/transcript.png)
+
+## What it does
+
+- Takes up to 50 Instagram links at once, or up to 50 audio and video files of 2 GB each. You can also drop files or links onto the window.
+- Writes the transcript in the spoken language, detected automatically, and shows lines as they are recognised.
+- Translates a transcript into English when you choose **English** above it.
+- Plays the audio with the spoken sentence highlighted. Click a sentence to play from there. **Follow along** scrolls with it.
+- Keeps every transcript in a library in the sidebar, grouped by date, and searches titles, authors, captions and text.
+- Dark, light or system theme, five text sizes, and times beside each sentence if you want them.
+
+<!-- Downloads: add the section for the Windows and macOS installers here once they are published. -->
+
+## Requirements
+
+It is developed and tested on Windows 11.
+
+| You need | Get it on Windows |
+|---|---|
+| Git | `winget install Git.Git` |
+| Node.js 20.9 or newer | `winget install OpenJS.NodeJS.LTS` |
+| pnpm 10 | `npm install -g pnpm@10` |
+| uv (installs the right Python for you) | `winget install astral-sh.uv` |
+
+Allow a few gigabytes of free disk space for the speech models and dependencies. An NVIDIA graphics card makes transcription much faster but is not required.
+
+## Install and start
+
+```
+git clone https://github.com/KaguSoftware/insta-tcp.git
+cd insta-tcp
+```
+
+On Windows, double-click `start.bat`. It checks for Node.js, pnpm and uv, installs and builds what is missing or out of date, starts the app and opens your browser. The first run takes longer than later ones. Close the window, or press Ctrl+C, to stop.
+
+Or from a terminal:
+
+```
+pnpm bootstrap
+pnpm build
+pnpm start
+```
+
+`bootstrap` installs both halves, `build` builds the web app and `start` runs it at http://localhost:3000.
+
+After pulling new code, run `pnpm bootstrap` and `pnpm build` again, or just use `start.bat`, which works that out itself.
+
+## Supported links
+
+Public posts and reels on `instagram.com`:
+
+- `https://www.instagram.com/reel/<code>/` (also `/reels/`)
+- `https://www.instagram.com/p/<code>/`
+- `https://www.instagram.com/tv/<code>/`
+- the same with a username in front, and `/share/` links
+
+A post with several videos becomes one entry per video. Stories, profiles, private posts and posts without a video are not supported.
+
+## Keyboard shortcuts
+
+Press `?` in the app for the same list. On a Mac keyboard, use Command for Ctrl and Option for Alt.
+
+| Anywhere | Key |
+|---|---|
+| Search | `Ctrl K` or `/` |
+| New transcript | `N` |
+| Show or hide the sidebar | `Ctrl B` |
+| Previous or next transcript | `Alt ↑`, `Alt ↓` |
+| List of shortcuts | `?` |
+| Close | `Esc` |
+
+| On a transcript | Key |
+|---|---|
+| Play or pause | `Space` |
+| Back or forward 5 seconds, with the player open | `←`, `→` |
+| Copy | `C` |
+| Export | `E` |
+| Show times | `T` |
+| Original or English | `O` |
+| Follow along, with the player open | `F` |
+| Delete, with undo | `Delete` |
+
+In the library, `↑` and `↓` move and `Enter` opens.
+
+## Exports
+
+**Copy** puts the transcript on the clipboard. **Export** saves it as a file:
+
+| Choice | File |
+|---|---|
+| Text | `.txt`, one line for each recognised phrase |
+| Text with times | `.txt`, the same with the start time on each line |
+| Subtitles (SRT) | `.srt`, cues of at most two lines |
+
+You get the language you are looking at: the original, or the English translation.
+
+## Using it from your phone
+
+<img src="docs/phone.png" alt="A transcript on a phone screen" width="300">
+
+Your phone can open the app while the computer does the work. In the app on your computer choose **Use on your phone**, turn on **Phone access** and scan the code with the phone's camera. The code works once and lasts five minutes. Your computer may ask whether to allow Node.js to accept connections; allow it, for private networks only.
+
+Phone and computer need to be on the same Wi-Fi, and the computer has to stay awake with insa-url running.
+
+**Only do this on a network you trust**, such as your home. The connection is not encrypted, so on café, hotel, dorm or other shared Wi-Fi someone else on it could read your transcripts, take the pairing code or the phone's session and use the app as your phone, or change what is sent. Phone access is off until you turn it on, and it pauses by itself when the computer moves to a different network until you turn it on there.
+
+**Away from home,** install [Tailscale](https://tailscale.com) on both the computer and the phone, sign in to the same account, and pick the Tailscale address in the dialog. Tailscale encrypts the connection.
+
+**To remove a phone,** open the same dialog and choose **Remove** next to it. It is cut off at once. Turning phone access off disconnects every phone. A pairing otherwise lasts 90 days.
+
+## What leaves your computer, and what does not
+
+Uploaded files, downloaded audio, thumbnails, transcripts and the database stay on your computer, under `data/`. Nothing is sent to a transcription or translation service. Both servers listen only on `127.0.0.1`, so other devices cannot reach them. The one exception is phone access, described above, which is off unless you turn it on. There is no analytics or telemetry, and the app's fonts and images are part of the app.
+
+While running, it goes online only for these:
+
+- **Fetching an Instagram post.** Instagram sees requests from your IP address for that post, without your login or cookies.
+- **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in `models/` and used offline after that.
+
+Installing and updating also download packages. **Open original** opens the post in your browser.
+
+Deleting an entry hides it at once and removes its files about 30 seconds later.
+
+## Troubleshooting
+
+**Instagram says a post is private or removed, but you can see it.** Instagram hides some posts from visitors who are not logged in, and this app is always logged out. Save the video yourself and add the file instead.
+
+**Instagram asks for a login, or "rate limited".** Instagram throttles repeated requests. Wait a while, sometimes hours, and retry with fewer links.
+
+**Links that used to work now fail.** Instagram changes often and the downloader, yt-dlp, has to keep up. Stop the app, put the newest version number from [yt-dlp's releases page](https://github.com/yt-dlp/yt-dlp/releases) in this command, and start again:
+
+```
+cd worker
+uv add "yt-dlp[curl-cffi,default]==<version>"
+```
+
+**Transcription is very slow.** It is probably running on the processor. Check that you have an NVIDIA card with an up to date driver. A card with little free memory, for example while a game is running, also makes the app fall back to the processor.
+
+**"Port 3000 is already in use."** Other development servers often use this port. The message names the program that has it. Close that program and start again; insa-url never stops it for you and never switches to another port. Port 8210 works the same way.
+
+**The phone shows a blank page, then an error.** It cannot reach the computer. On your home Wi-Fi, open Windows Settings, Network & internet, Wi-Fi, the network's properties, and choose **Private network**: Windows blocks other devices on networks marked Public. Shared networks, such as in dorms and offices, often keep devices apart, and are not safe for this anyway. Use Tailscale there.
+
+**A model download stopped.** Retry the entry. The download continues where it stopped.
+
+## Limits
+
+- Accuracy depends on the audio. Music, overlapping voices and noise cause mistakes, and the speech model sometimes writes words that were not said.
+- Translation is into English only.
+- Instagram support can break at any time.
+- Files over 2 GB are refused.
+- Without a supported graphics card, transcription can take a few times as long as the video.
+- It is built for one person. There are no users or passwords, so anyone who can use your account on this computer can read the transcripts.
+
+## For developers
+
+A Next.js app in `web/` serves the pages on port 3000 and passes `/api` requests to a Python (FastAPI) worker in `worker/` on port 8210. The worker fetches posts with yt-dlp, prepares audio with PyAV and transcribes with faster-whisper. Jobs and transcripts are kept in SQLite. `CONTRACT.md` describes the API between the two and `DESIGN.md` the interface. `scripts/` installs, builds, checks and runs both.
+
+```
+pnpm dev
+pnpm check
+```
+
+`dev` runs both with reloading at http://localhost:3000. `check` runs the linters, type check and tests.
+
+Set `INSA_HOME` to keep `data/` and `models/` in another folder. In development only, `INSA_DEV_PORT` runs the web server on another port, and `INSA_WORKER_PORT` moves the worker.
