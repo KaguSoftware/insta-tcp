@@ -18,10 +18,6 @@ insa-url turns Instagram videos, and audio or video files you already have, into
 - Keeps every transcript in a library in the sidebar, grouped by date, and searches titles, authors, captions and text.
 - Dark, light or system theme, five text sizes, and times beside each sentence if you want them.
 
-<!-- Downloads: ready to show once a release is published. Until then the links lead nowhere,
-     so keep this commented out. Then remove this note and the closing marker, and change
-     "developed and tested on Windows 11" below to say that Macs work too.
-
 ## Download
 
 You do not need Git, Node.js or Python for these. Allow 7 GB of free disk space.
@@ -50,11 +46,22 @@ Download [insa-url-windows.exe](https://github.com/KaguSoftware/insta-tcp/releas
 
 insa-url is then in the Start menu. Close its window to stop it. To update, download and open the newest file. To remove it, choose **Uninstall insa-url** in the Start menu.
 
--->
+## How to start
 
-## Requirements
+1. **Open insa-url.** On Windows it is in the Start menu. On a Mac it is in the **Applications** folder inside your home folder.
+2. **Wait for the browser.** The app opens there by itself after a few seconds. If you close the tab, open http://localhost:3000 again.
+3. **Paste an Instagram link and choose Transcribe**, or choose **Choose a file** for audio or video you already have.
+4. **Read along.** Lines appear as they are recognised. The first transcript waits for the speech model (1.6 GB) to download; later ones start right away, and files you add yourself work offline too.
 
-It is developed and tested on Windows 11.
+To stop it on Windows, close the black window that opened with it. On a Mac, quit it from the Dock. If you stop it during a transcription, that one starts again the next time you open insa-url.
+
+To use it from your phone, see [Using it from your phone](#using-it-from-your-phone).
+
+## Run it from the code
+
+Only needed if you want to change insa-url. Otherwise use the [download](#download) above.
+
+It is developed on Windows 11. Macs with Apple silicon and Intel work too, and every release is tested on both.
 
 | You need | Get it on Windows |
 |---|---|
@@ -65,7 +72,7 @@ It is developed and tested on Windows 11.
 
 Allow a few gigabytes of free disk space for the speech models and dependencies. An NVIDIA graphics card makes transcription much faster but is not required.
 
-## Install and start
+### Install and start
 
 ```
 git clone https://github.com/KaguSoftware/insta-tcp.git
