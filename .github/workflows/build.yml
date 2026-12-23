@@ -100,7 +100,7 @@ jobs:
       matrix:
         # Apple silicon and Intel. GitHub retires macos-15-intel in late 2027;
         # macos-26-intel is the next one.
-        os: [macos-15, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
