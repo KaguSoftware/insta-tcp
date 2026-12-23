@@ -17,6 +17,12 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\insa-url'
 $health = 'http://127.0.0.1:3000/api/health'
 New-Item -ItemType Directory -Force -Path $Pictures | Out-Null
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Namespace Insa -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+'@
+$null = [Insa.Mouse]::SetProcessDPIAware()
 $children = [Windows.Automation.TreeScope]::Children
 $descendants = [Windows.Automation.TreeScope]::Descendants
 $anything = [Windows.Automation.Condition]::TrueCondition
@@ -75,10 +81,20 @@ function Find-Button($title, $button) {
     }
 }
 
+# A real click with the mouse, at a point on the screen.
+function Click-At([int]$x, [int]$y) {
+    $null = [Insa.Mouse]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 200
+    [Insa.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)   # left button down
+    Start-Sleep -Milliseconds 80
+    [Insa.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)   # and up
+}
+
 function Click($title, $button, [int]$seconds) {
     $item = Wait-For "button '$button'" $seconds { Find-Button $title $button }
     Save-Picture ($button -replace '\W', '-')
-    $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $box = $item.Current.BoundingRectangle
+    Click-At ($box.X + $box.Width / 2) ($box.Y + $box.Height / 2)
 }
 
 $setup = 'insa-url setup'
@@ -89,7 +105,8 @@ Start-Process -FilePath $Exe
 $window = Wait-For 'the setup window is visible' 120 { Find-Window $setup }
 $null = Wait-For 'the download has begun' 120 { Test-Path -LiteralPath "$install\runtime" }
 Save-Picture 'progress'
-$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+$box = $window.Current.BoundingRectangle
+Click-At ($box.Right - 24) ($box.Top + 16)   # the X in the corner
 $null = Wait-For 'the window is gone' 60 { -not (Find-Window $setup) }
 $null = Wait-For 'nothing is left running' 60 {
     -not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'install\.ps1' -or "$($_.ExecutablePath)".StartsWith("$install\") })
