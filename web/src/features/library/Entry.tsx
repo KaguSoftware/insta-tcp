@@ -45,7 +45,7 @@ export function Cover({ job }: { job: Job }) {
   );
 }
 
-function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
+export function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
   if (isRunning(job)) return <span className="truncate">{stageName(job, gettingModel)}</span>;
   if (job.status === "error") return <span className="text-danger">Failed</span>;
   if (job.status === "cancelled") return <span>Cancelled</span>;
@@ -64,7 +64,7 @@ function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
 export const returned = new Set<string>();
 
 /** A cover or title that travels to the transcript's header and back. */
-function Travels({ name, as = "morph", when, children }: { name: string; as?: string; when: boolean; children: ReactNode }) {
+export function Travels({ name, as = "morph", when, children }: { name: string; as?: string; when: boolean; children: ReactNode }) {
   return when ? (
     <ViewTransition name={name} share={{ "nav-prev": "none", "nav-next": "none", default: as }} default="none">
       {children}
@@ -75,7 +75,7 @@ function Travels({ name, as = "morph", when, children }: { name: string; as?: st
 }
 
 // `custom` is true where rows must not move: search results, and reduced motion.
-const rows: Variants = {
+export const rows: Variants = {
   arriving: { opacity: 0, y: -10, scale: 0.94 },
   // An arriving row shows once the others have mostly made room, so two titles never overlap.
   here: { opacity: 1, y: 0, scale: 1, transition: { ...spring.settle, opacity: { delay: 0.1, duration: 0.2 } } },
@@ -83,7 +83,7 @@ const rows: Variants = {
     instant ? { opacity: 0, transition: { duration: 0 } } : still ? { opacity: 0, transition: { duration: 0.12 } } : { opacity: 0, x: -16 },
 };
 
-type EntryProps = {
+export type EntryProps = {
   ref?: Ref<HTMLLIElement>;
   /** Its place in the list, so it is only measured when that changes. */
   place: number;
@@ -97,6 +97,19 @@ type EntryProps = {
   onAction: (job: Job, action: Action, from: HTMLElement | null) => void;
 };
 
+/** What can be done with an entry, the same in every view. */
+export function entryMenu(job: Job, act: (action: Action) => () => void): MenuItem[] {
+  const failed = job.status === "error" || job.status === "cancelled";
+  return [
+    ...(job.status === "done" ? [{ label: "Copy text", icon: "copy" as const, onSelect: act("copy") }] : []),
+    ...(job.url ? [{ label: "Open original", icon: "link" as const, onSelect: act("open") }] : []),
+    ...(failed ? [{ label: "Retry", icon: "retry" as const, onSelect: act("retry") }] : []),
+    ...(isRunning(job) ? [{ label: "Cancel", icon: "stop" as const, onSelect: act("cancel") }] : []),
+    "separator",
+    { label: "Delete", icon: "trash", danger: true, onSelect: act("delete") },
+  ];
+}
+
 export const Entry = memo(function Entry({ ref, job, current, gettingModel, place, names, searching = false, onAction }: EntryProps) {
   const reduced = useReducedMotion();
   // The current page already has the name on its header.
@@ -106,18 +119,10 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
   const [item, setItem] = useState<HTMLLIElement | null>(null);
   const name = jobName(job);
   const running = isRunning(job);
-  const failed = job.status === "error" || job.status === "cancelled";
   const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
-  const menu: MenuItem[] = [
-    ...(job.status === "done" ? [{ label: "Copy text", icon: "copy" as const, onSelect: act("copy") }] : []),
-    ...(job.url ? [{ label: "Open original", icon: "link" as const, onSelect: act("open") }] : []),
-    ...(failed ? [{ label: "Retry", icon: "retry" as const, onSelect: act("retry") }] : []),
-    ...(running ? [{ label: "Cancel", icon: "stop" as const, onSelect: act("cancel") }] : []),
-    "separator",
-    { label: "Delete", icon: "trash", danger: true, onSelect: act("delete") },
-  ];
+  const menu = entryMenu(job, act);
   const title = (
-    <span dir="auto" className="line-clamp-2 text-left font-read text-sm leading-[1.3] text-text [overflow-wrap:anywhere]">
+    <span dir="auto" className="line-clamp-2 text-left font-read text-base leading-[1.3] font-medium text-text [overflow-wrap:anywhere]">
       {name}
     </span>
   );
@@ -139,10 +144,10 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
       exit="gone"
       transition={spring.settle}
       onAnimationComplete={() => returned.delete(job.id)}
-      className="[contain-intrinsic-size:auto_4.75rem] [content-visibility:auto]"
+      className="[contain-intrinsic-size:auto_5.25rem] [content-visibility:auto]"
     >
       <div
-        className={`here relative flex h-19 items-center gap-3 rounded-control py-1 pr-1 pl-2 ${current ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
+        className={`here relative flex h-21 items-center gap-3.5 rounded-control py-1 pr-1 pl-2 ${current ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
         data-here={current || undefined}
       >
         <Travels name={`cover-${job.id}`} when={travels}>
@@ -165,7 +170,7 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
               </Travels>
             </Link>
           )}
-          <p className="mt-0.5 flex min-w-0 gap-2.5 text-xs text-muted tabular-nums">
+          <p className="mt-1 flex min-w-0 gap-2.5 text-xs text-muted tabular-nums">
             <Details job={job} gettingModel={gettingModel} />
           </p>
         </div>

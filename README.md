@@ -5,7 +5,7 @@
 
 insa-url turns Instagram videos and carousels, and audio or video files you already have, into text. It is a web app that runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
 
-![The library, a new link field and one video in progress](docs/home.png)
+![The dashboard with one video in progress and the most recent transcripts](docs/home.png)
 
 ![A transcript with the spoken sentence highlighted and the player below](docs/transcript.png)
 
@@ -16,7 +16,7 @@ insa-url turns Instagram videos and carousels, and audio or video files you alre
 - Writes the transcript in the spoken language, detected automatically, and shows lines as they are recognised.
 - Translates a transcript into English when you choose **English** above it.
 - Plays the audio with the spoken sentence highlighted. Click a sentence to play from there. **Follow along** scrolls with it.
-- Keeps every transcript in a library in the sidebar, grouped by date, and searches titles, authors, captions and text.
+- Keeps every transcript in **History**, as a list or a grid of covers, grouped by date. Search looks through titles, authors, captions and text.
 - Dark, light or system theme, five text sizes, and times beside each sentence if you want them.
 
 ## Download
@@ -35,7 +35,7 @@ It asks for no password. insa-url opens by itself when it is done, and is in the
 
 Transcription on a Mac uses the processor, not the graphics chip.
 
-To update, run the same line again. Your transcripts stay. To remove insa-url, run this; it asks whether to delete your transcripts too:
+Updates arrive in the app: see [Updates](#updates). To remove insa-url, run this; it asks whether to delete your transcripts too:
 
 ```
 bash "$HOME/Library/Application Support/insa-url/uninstall.sh"
@@ -45,7 +45,15 @@ bash "$HOME/Library/Application Support/insa-url/uninstall.sh"
 
 Download [insa-url-windows.exe](https://github.com/KaguSoftware/insta-tcp/releases/latest/download/insa-url-windows.exe) and open it. It needs no administrator rights. Windows may warn that it does not know the publisher, because the file is not signed: choose **More info**, then **Run anyway**.
 
-insa-url is then in the Start menu. Close its window to stop it. To update, download and open the newest file. To remove it, choose **Uninstall insa-url** in the Start menu.
+insa-url is then in the Start menu. Close its window to stop it. Updates arrive in the app: see [Updates](#updates). To remove it, choose **Uninstall insa-url** in the Start menu.
+
+### Updates
+
+From version 0.1.2 on, insa-url looks for a new version shortly after it opens, then once a day, and downloads it in the background. When it is ready, **Restart to update** appears in the sidebar. Choose it and insa-url closes, updates and opens again; your transcripts stay. It waits until you choose it, and does not start while a transcript is being made.
+
+You can also choose **Check for updates** in the settings, or turn **Check automatically** off there.
+
+Versions 0.1.0 and 0.1.1 cannot do this yet. Update those once by hand: on Windows download and open the newest file, on a Mac run the line above again.
 
 ## How to start
 
@@ -129,7 +137,7 @@ Press `?` in the app for the same list. On a Mac keyboard, use Command for Ctrl 
 | Follow along, with the player open | `F` |
 | Delete, with undo | `Delete` |
 
-In the library, `↑` and `↓` move and `Enter` opens.
+In History, the arrow keys move and `Enter` opens.
 
 ## Exports
 
@@ -156,7 +164,7 @@ Word takes the pictures and the text in one paste. Apps that only accept plain t
 
 <img src="docs/phone.png" alt="A transcript on a phone screen" width="300">
 
-Your phone can open the app while the computer does the work. In the app on your computer choose **Use on your phone**, turn on **Phone access** and scan the code with the phone's camera. The code works once and lasts five minutes. Your computer may ask whether to allow Node.js to accept connections; allow it, for private networks only.
+Your phone can open the app while the computer does the work. In the app on your computer choose the phone icon at the bottom of the sidebar, turn on **Phone access** and scan the code with the phone's camera. The code works once and lasts five minutes. Your computer may ask whether to allow Node.js to accept connections; allow it, for private networks only.
 
 Phone and computer need to be on the same Wi-Fi, and the computer has to stay awake with insa-url running.
 
@@ -174,6 +182,7 @@ While running, it goes online only for these:
 
 - **Fetching an Instagram post.** Instagram sees requests from your IP address for that post, without your login or cookies.
 - **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in `models/` and used offline after that. The model that reads slides is part of the app.
+- **Looking for a new version of insa-url.** The installed app asks GitHub shortly after it opens, then once a day, and downloads a newer version from there. GitHub sees your IP address, and nothing about you or your transcripts is sent. You can turn this off in the settings.
 
 Installing and updating also download packages. **Open original** opens the post in your browser.
 

@@ -7,6 +7,9 @@ import { getState, set } from "@/lib/store";
 import { addFiles } from "./intake";
 import { Sidebar, TopBar } from "./Frame";
 import { useSecure } from "./media";
+import { NEW } from "./nav";
+import { useSystemTheme } from "./Reading";
+import { useUpdates } from "./useUpdates";
 import { useStore } from "./useStore";
 import { api, ApiFailure } from "@/lib/api";
 import { Keys } from "./Keys";
@@ -46,7 +49,7 @@ function useDrop() {
       e.preventDefault();
       const files = [...e.dataTransfer.files];
       if (files.length) {
-        if (location.pathname !== "/") router.push("/");
+        if (location.pathname !== NEW) router.push(NEW);
         void addFiles(files).then((id) => id && router.push(`/t/${id}`));
         return;
       }
@@ -54,7 +57,7 @@ function useDrop() {
       if (!text) return;
       const { draft } = getState();
       set({ draft: draft.trim() ? `${draft.trim()}\n${text.trim()}` : text.trim(), notice: null });
-      if (location.pathname !== "/") router.push("/");
+      if (location.pathname !== NEW) router.push(NEW);
     };
     const events = { dragenter: enter, dragover: move, dragleave: leave, drop } as const;
     for (const [name, fn] of Object.entries(events)) window.addEventListener(name, fn as EventListener);
@@ -79,11 +82,18 @@ function useRemoteCheck(ready: boolean) {
   }, [ready]);
 }
 
+/** Inside the toasts, so it can report a failed install. */
+function Updates() {
+  useUpdates();
+  return null;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const lost = useStore((s) => s.lost);
   const over = useDrop();
   const secure = useSecure();
   useRemoteCheck(useStore((s) => s.ready));
+  useSystemTheme();
   return (
     <TooltipProvider>
       <ToastProvider>
@@ -112,6 +122,7 @@ export function Shell({ children }: { children: ReactNode }) {
           Drop to transcribe
         </div>
         <Keys />
+        <Updates />
         <ShortcutsDialog />
         <PhoneDialog />
         <PageScrollbar />

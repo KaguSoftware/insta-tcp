@@ -120,6 +120,67 @@ if INSA_RELEASE_URL="file://$scratch/damaged" /bin/bash <"$release/install.sh"; 
 fi
 [ "$(cat "$support/current")" = "$before" ] || fail "A damaged download changed the installed version."
 
+step "The app updates itself"
+version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$release/install.sh")"
+site="$scratch/site"
+mkdir -p "$site/releases" "$site/download/v$version"
+port=4455
+source="http://127.0.0.1:$port"
+cp "$release/install.sh" "$release/install.sh.sha256" "$site/download/v$version/"
+jq -n --arg tag "v$version" --arg base "$source/download/v$version" '{tag_name: $tag, assets: [
+  ("install.sh", "install.sh.sha256") | {name: ., browser_download_url: "\($base)/\(.)"}]}' >"$site/releases/latest"
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >"$scratch/releases.log" 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+
+field() { curl -sf "$url/api/update" | jq -r "$1"; }
+send() { curl -sf -X POST -H "X-Insa: 1" "$url/api/update/$1" >/dev/null || fail "The app refused to $1."; }
+# wait_for <jq filter> <what was expected>
+wait_for() {
+  local i
+  for i in $(seq 1 600); do
+    if curl -sf "$url/api/update" 2>/dev/null | jq -e "$1" >/dev/null; then return 0; fi
+    sleep 2
+  done
+  fail "$2: $(curl -s "$url/api/update")"
+}
+older() { printf '0.0.1\n' >"$support/versions/$(cat "$support/current")/VERSION"; }
+
+export INSA_UPDATE_SOURCE="$source"
+
+older
+export INSA_RELEASE_URL="file://$scratch/damaged"
+before="$(cat "$support/current")"
+start
+send check
+wait_for '.state == "ready"' "No update was offered"
+send install
+wait_for '.error.code == "update_failed"' "The failed update was not reported"
+[ "$(field .version)" = "0.0.1" ] && [ "$(cat "$support/current")" = "$before" ] ||
+  fail "A failed update changed the installed version."
+job_done "$job" || fail "The old version does not work after a failed update."
+stop
+
+export INSA_RELEASE_URL="file://$release"
+# Without this the installer opens the app again, as it does for a person.
+unset INSA_NO_OPEN
+start
+export INSA_NO_OPEN=1
+send check
+wait_for '.state == "ready"' "No update was offered"
+runner="$(cat "$support/run/pid")"
+send install
+for _ in $(seq 1 600); do
+  kill -0 "$runner" 2>/dev/null || break
+  sleep 2
+done
+! kill -0 "$runner" 2>/dev/null || fail "The update never closed the old app: $(cat "$support/logs/update.log")"
+wait_for ".version == \"$version\" and .error == null" "The new version did not open"
+job_done "$job" || fail "The transcript was lost in the update."
+pkill -f "$app/Contents/MacOS/applet" || true
+nothing_running
+unset INSA_UPDATE_SOURCE
+
 step "Open the app, open it again, then quit it"
 open "$app"
 wait_ready

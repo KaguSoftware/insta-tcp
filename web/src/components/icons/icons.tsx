@@ -114,6 +114,11 @@ export const glyphs = {
     ),
   },
   library: { line: <path d="M5 5v14M10 5v14M14 5.5 18.5 19" /> },
+  sidebar: { line: <><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><path d="M9.5 5v14" /></> },
+  home: { line: <path d="M4.5 11 12 4.5 19.5 11M6.5 9.5V18A1.5 1.5 0 0 0 8 19.5h8a1.5 1.5 0 0 0 1.5-1.5V9.5M10 19.5V14h4v5.5" /> },
+  history: { line: <path d="M5 9a7.75 7.75 0 1 1-.5 4M4.5 4.75V9h4.25M12.25 8v4.25l2.75 1.75" /> },
+  grid: { line: <><rect x="4.5" y="4.5" width="6" height="6" rx="1.5" /><rect x="13.5" y="4.5" width="6" height="6" rx="1.5" /><rect x="4.5" y="13.5" width="6" height="6" rx="1.5" /><rect x="13.5" y="13.5" width="6" height="6" rx="1.5" /></> },
+  menu: { line: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" /> },
   images: {
     line: (
       <>

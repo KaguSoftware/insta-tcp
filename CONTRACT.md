@@ -61,9 +61,12 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 | `GET /api/jobs/{id}/thumbnail` | | image, or 404 |
 | `GET /api/jobs/{id}/slides/{n}` | | slide `n` (from 1) as a JPEG, or 404 |
 | `GET /api/jobs/{id}/export?format=txt\|srt\|zip&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt. Slides: `txt` and `zip` (`slide-01.jpg`, ..., and `text.txt`), `srt` is a 400. `zip` is a 400 for anything else |
+| `GET /api/stats` | | `Stats`, see below |
 | `GET /api/events` | | SSE stream |
 
 `ModelState = "missing" | "downloading" | "ready"`.
+
+`Stats`: `{ transcripts, seconds, lastWeek, running }`, all numbers. `transcripts` counts `done` jobs that are not deleted, `seconds` adds up their `duration` (null counts as 0), `lastWeek` counts those of them created in the last 7 days, and `running` counts jobs that are `queued`, `downloading` or `transcribing`, or whose translation is `queued` or `running`.
 
 Errors return `{ error: ApiError }` with a 4xx or 5xx status.
 
@@ -99,6 +102,8 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 | `file_too_large` | upload over 2 GB |
 | `model_download_failed` | speech model could not be fetched |
 | `transcription_failed` | the engine failed on GPU and CPU |
+| `busy` | an update was asked for while something is being transcribed or translated |
+| `update_failed` | an update could not be checked, downloaded, verified or installed |
 | `not_found`, `not_ready`, `bad_request`, `forbidden`, `internal` | generic |
 
 `message` says what happened, `hint` says what to do next. Both are plain sentences shown as is.
@@ -153,6 +158,25 @@ A cancelled call raises `app.errors.Cancelled`.
 `data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
 
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
+
+## Updates
+Only the installed app updates itself, never a development copy. The runner (`scripts/run.mjs` with `scripts/update.mjs`) does the work, because it is what starts and stops everything else. The web server reaches it over a named pipe whose name and key only those two know, the way it reaches the phone gateway.
+
+- **Check:** shortly after start and then once a day, the runner reads the newest published release of `KaguSoftware/insta-tcp` from GitHub. Drafts and pre-releases do not count. It can be switched off; the choice is kept in `data/update.json`. Being offline is not an error in an automatic check.
+- **Download:** a newer version is fetched to `updates/` over https, from that repository's releases only, and compared with the SHA-256 published beside it. Anything that does not match is deleted.
+- **Install:** only when the user asks, and never while `running` in `Stats` is above 0. The app stops, the installer runs without questions, and the app opens again without opening another browser tab. The old copy stays until the new one has been checked. If it fails, the old version opens again and `error` says so.
+- **A phone cannot update the app:** `/api/update*` is refused through the gateway.
+
+| Local only, through 127.0.0.1:3000 | Body | Answer |
+|---|---|---|
+| `GET /api/update` | | `Update` |
+| `PUT /api/update` | `{ auto: boolean }` | `Update` |
+| `POST /api/update/check` | | `Update`, at once; the check and any download go on in the background |
+| `POST /api/update/install` | | 202 `Update`; 409 `busy` while something is running, 409 `not_ready` unless `state` is `ready` |
+
+`Update`: `{ supported: boolean, auto: boolean, version: string, latest: string or null, state: "idle" | "checking" | "downloading" | "ready" | "installing", progress: number or null, checkedAt: string or null, error: ApiError or null }`
+
+`supported` is false in a development copy; the other endpoints then answer 409 `not_ready`. `latest` is the newest known version, also when it is the installed one.
 
 ## Phone access
 The user's own phone can use the app while this PC does the work. The web server and worker stay on 127.0.0.1. A separate gateway, started by the runner, is the only thing that listens on the network.

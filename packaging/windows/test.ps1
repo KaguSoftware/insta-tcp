@@ -1,4 +1,5 @@
 # Installs, runs, updates and uninstalls a built installer in a throwaway folder.
+# The app's own update is tried too, with releases served from this computer.
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\test.ps1
 # PATH is cut down to Windows itself, so nothing installed on this computer can help.
 # Start menu entries and the uninstall key go to test names and are removed again.
@@ -27,6 +28,8 @@ $startMenu = Join-Path $Root 'startmenu'
 $key = 'insa-url-test'
 $base = "http://127.0.0.1:$Port"
 $script:server = $null
+$script:releases = $null
+$script:starts = 0
 $script:failed = 0
 
 foreach ($tool in 'node', 'python', 'uv', 'pnpm', 'ffmpeg') {
@@ -60,7 +63,8 @@ function Uninstall([string[]]$extra = @()) {
 function Get-Json($path) { Invoke-RestMethod -Uri "$base$path" -TimeoutSec 30 }
 
 function Start-App {
-    $log = Join-Path $Root 'app.log'
+    $script:starts++
+    $log = Join-Path $Root "app-$($script:starts).log"
     $command = "`"`"$install\launch.cmd`" > `"$log`" 2>&1`""
     $script:server = Start-Process -FilePath "$system\cmd.exe" -ArgumentList '/c', $command -PassThru -WindowStyle Hidden
     foreach ($attempt in 1..240) {
@@ -76,9 +80,56 @@ function Stop-App {
         & "$system\taskkill.exe" /PID $script:server.Id /T /F | Out-Null
     }
     $script:server = $null
+    # An app that reopened itself after an update is not under that process.
+    Get-CimInstance Win32_Process | Where-Object {
+        "$($_.ExecutablePath)".StartsWith("$install\", [StringComparison]::OrdinalIgnoreCase)
+    } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     foreach ($attempt in 1..40) {
         try { $null = Get-Json '/api/health'; Start-Sleep -Milliseconds 250 } catch { return }
     }
+}
+
+# Text without a byte order mark, which JSON and checksum readers would choke on.
+function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text) }
+
+# A release as GitHub describes one, with this setup file in it.
+function Publish($setupFile) {
+    $name = 'insa-url-windows.exe'
+    $folder = Join-Path $site "download\v$version"
+    Copy-Item -LiteralPath $setupFile -Destination (Join-Path $folder $name) -Force
+    $hash = (Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash.ToLower()
+    Write-Text (Join-Path $folder "$name.sha256") "$hash  $name`n"
+    $assets = foreach ($file in $name, "$name.sha256") {
+        @{ name = $file; size = (Get-Item -LiteralPath (Join-Path $folder $file)).Length
+            browser_download_url = "$source/download/v$version/$file" }
+    }
+    Write-Text (Join-Path $site 'releases\latest') (@{ tag_name = "v$version"; assets = @($assets) } | ConvertTo-Json -Depth 4)
+}
+
+function Send($path) { Invoke-RestMethod -Uri "$base$path" -Method Post -Headers @{ 'X-Insa' = '1' } -TimeoutSec 30 }
+
+function Get-Update {
+    $null = Send '/api/update/check'
+    foreach ($attempt in 1..600) {
+        $update = Get-Json '/api/update'
+        if ($update.state -ne 'checking' -and $update.state -ne 'downloading') { return $update }
+        Start-Sleep -Milliseconds 500
+    }
+    $update
+}
+
+# Asks for the install, then waits for the app to close and another one to answer.
+function Update-App {
+    $old = $script:server
+    $reply = Send '/api/update/install'
+    Check "install accepted ($($reply.state))" ($reply.state -eq 'installing')
+    Check 'the old app closes by itself' ($old.WaitForExit(60000))
+    $script:server = $null
+    foreach ($attempt in 1..600) {
+        try { if ((Get-Json '/api/health').ok) { return $true } } catch { Start-Sleep -Milliseconds 500 }
+    }
+    Get-Content -LiteralPath "$install\setup.log" -Tail 20 -ErrorAction SilentlyContinue | Out-Host
+    $false
 }
 
 # Refuse to start if something already answers: the checks would be about that instead.
@@ -154,6 +205,75 @@ try {
     Check 'transcript untouched' ((Get-Json '/api/jobs').total -eq 1)
     Stop-App
 
+    Write-Host '== the app updates itself'
+    $version = Get-Content -LiteralPath "$install\app\VERSION" -TotalCount 1
+    $setupFile = Join-Path (Split-Path -Parent $Files) 'insa-url-windows.exe'
+    $site = Join-Path $Root 'site'
+    New-Item -ItemType Directory -Force -Path (Join-Path $site 'releases'), (Join-Path $site "download\v$version") | Out-Null
+    $sourcePort = $Port + 700
+    $source = "http://127.0.0.1:$sourcePort"
+    $serverScript = Join-Path $Root 'releases.js'
+    Write-Text $serverScript @'
+const { createServer } = require("node:http");
+const { createReadStream, statSync } = require("node:fs");
+const { join } = require("node:path");
+createServer((request, response) => {
+  const file = join(__dirname, "site", request.url);
+  try {
+    response.writeHead(200, { "content-length": statSync(file).size });
+    createReadStream(file).pipe(response);
+  } catch {
+    response.writeHead(404).end();
+  }
+}).listen(Number(process.argv[2]), "127.0.0.1");
+'@
+    # A copy of node outside the install folder, which setup would otherwise stop.
+    $node = Join-Path $Root 'releases-node.exe'
+    Copy-Item -LiteralPath "$install\app\bin\node.exe" -Destination $node
+    $script:releases = Start-Process -FilePath $node -ArgumentList "`"$serverScript`"", $sourcePort -PassThru -WindowStyle Hidden
+    $env:INSA_UPDATE_SOURCE = $source
+
+    # A setup file that downloads and checks out fine, and then fails.
+    $broken = Join-Path $Root 'broken'
+    New-Item -ItemType Directory -Force -Path $broken | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Files 'install.ps1'), (Join-Path $Files 'ui.ps1') -Destination $broken
+    Write-Text (Join-Path $broken 'payload.zip') 'not a zip'
+    $brokenExe = Join-Path $broken 'setup.exe'
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $options = @('/nologo', '/target:winexe', '/platform:x64', "/out:$brokenExe", '/reference:System.Windows.Forms.dll',
+        "/win32manifest:$(Join-Path $PSScriptRoot 'setup.manifest')")
+    foreach ($name in 'install.ps1', 'ui.ps1', 'payload.zip') { $options += "/resource:$(Join-Path $broken $name),$name" }
+    & $compiler @options (Join-Path $PSScriptRoot 'setup.cs') | Out-Host
+
+    Set-Content -LiteralPath "$install\app\VERSION" -Value '0.0.1'
+    $realKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\insa-url'
+    $real = (Get-ItemProperty -Path $realKey -ErrorAction SilentlyContinue) | Out-String
+
+    Publish $brokenExe
+    Check 'starts as an older version' (Start-App)
+    $update = Get-Update
+    Check "update found and downloaded ($($update.state), $($update.latest)) $($update.error.message)" ($update.state -eq 'ready' -and $update.latest -eq $version)
+    Check 'the old version opens again after a failed update' (Update-App)
+    $update = Get-Json '/api/update'
+    Check "still the old version ($($update.version))" ($update.version -eq '0.0.1')
+    Check "the reason is told: $($update.error.message)" ($update.error.code -eq 'update_failed' -and $update.error.message -match 'damaged')
+    Check 'transcript untouched' ((Get-Json '/api/jobs').total -eq 1)
+    Stop-App
+
+    Publish $setupFile
+    Check 'starts again' (Start-App)
+    $update = Get-Update
+    Check "the good update is ready ($($update.state)) $($update.error.message)" ($update.state -eq 'ready' -and -not $update.error)
+    Check 'the new version opens by itself' (Update-App)
+    $update = Get-Json '/api/update'
+    Check "now $($update.version), no error" ($update.version -eq $version -and -not $update.error)
+    Check 'transcript kept' ((Get-Json '/api/jobs').total -eq 1)
+    Check 'models kept' (Test-Path -LiteralPath "$install\models\transcribe")
+    Check 'uninstall key follows' ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$key").DisplayVersion -eq $version)
+    Check 'no other install was touched' (((Get-ItemProperty -Path $realKey -ErrorAction SilentlyContinue) | Out-String) -eq $real)
+    Stop-App
+    Remove-Item Env:INSA_UPDATE_SOURCE
+
     Write-Host '== uninstall, keeping transcripts'
     & "$system\cmd.exe" /c mklink /J "$install\data\media\linked" "$outside" | Out-Null
     Uninstall
@@ -171,6 +291,7 @@ try {
     Check 'nothing outside was deleted' (Test-Path -LiteralPath "$outside\keep.txt")
 } finally {
     Stop-App
+    if ($script:releases -and -not $script:releases.HasExited) { Stop-Process -Id $script:releases.Id -Force }
     Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$key" -ErrorAction SilentlyContinue
 }
 Write-Host ''

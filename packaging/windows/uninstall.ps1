@@ -47,7 +47,7 @@ try {
     } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 1
 
-    foreach ($name in 'app', 'app.new', 'app.old', 'runtime', 'models') {
+    foreach ($name in 'app', 'app.new', 'app.old', 'runtime', 'models', 'updates') {
         Remove-Tree (Join-Path $InstallDir $name)
     }
     # Phones that were paired must not stay trusted by a later install.
@@ -62,7 +62,7 @@ try {
     $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$RegistryName"
     if (Test-Path $key) { Remove-Item -Path $key -Force }
 
-    foreach ($name in 'launch.cmd', 'uninstall.ps1', 'ui.ps1', 'setup.log', 'setup.log.out') {
+    foreach ($name in 'launch.cmd', 'uninstall.ps1', 'ui.ps1', 'install.json', 'setup.log', 'setup.log.out') {
         $file = Join-Path $InstallDir $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }

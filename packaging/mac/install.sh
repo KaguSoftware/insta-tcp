@@ -221,6 +221,11 @@ main() {
   say "You can open it any time from the Applications folder in your home folder."
   if [ -z "${INSA_NO_OPEN:-}" ]; then
     say "Opening it now."
+    # Started by the app's own update: the page is already open in the browser.
+    if [ -n "${INSA_UPDATE:-}" ]; then
+      mkdir -p "$support/run"
+      : >"$support/run/no-browser"
+    fi
     open "$app" || say "It could not be opened by itself. Please open it from your Applications folder."
   fi
 }

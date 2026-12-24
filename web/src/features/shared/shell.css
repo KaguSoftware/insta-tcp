@@ -13,7 +13,7 @@
 
   /* Set before first paint by the script in the layout, so nothing jumps. */
   :root[data-side="rail"] {
-    --sidebar: 4.5rem;
+    --sidebar: 4rem;
   }
 
   .frame {
@@ -33,7 +33,7 @@
   }
 
   .side-rail {
-    width: calc(4.5rem - 1px);
+    width: calc(4rem - 1px);
   }
 
   .side-rail,

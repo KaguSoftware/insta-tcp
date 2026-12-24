@@ -4,14 +4,13 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { Button, spring } from "@/components/ui";
 import { jobName } from "@/lib/format";
-import { isSending, set } from "@/lib/store";
+import { isSending } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import type { Ref } from "react";
 import { useJobActions } from "../library/actions";
 import { useJobs } from "../library/data";
-import { Cover, Entry, isRunning, stageName } from "../library/Entry";
+import { Cover, isRunning, stageName } from "../library/Entry";
 import { Bar } from "../shared/Bar";
-import { useWide } from "../shared/media";
 import { useStore } from "../shared/useStore";
 
 const heading = "text-lg";
@@ -66,34 +65,6 @@ export function InProgress() {
         <AnimatePresence initial={false} mode="popLayout">
           {running.map((job) => (
             <Running key={job.id} job={job} gettingModel={gettingModel} onCancel={(j) => act(j, "cancel", null)} />
-          ))}
-        </AnimatePresence>
-      </ul>
-    </section>
-  );
-}
-
-/** Where the sidebar is hidden, the latest few are one tap away. */
-export function Recent() {
-  const jobs = useJobs();
-  const gettingModel = useStore((s) => s.model.transcribe.state === "downloading");
-  const act = useJobActions();
-  const wide = useWide();
-  const drawer = useStore((s) => s.drawer);
-  const latest = jobs.filter((j) => !isRunning(j)).slice(0, 3);
-  if (!latest.length) return null;
-  return (
-    <section aria-label="Recent" className="lg:hidden" data-library>
-      <div className="-my-2.5 flex items-center justify-between gap-3">
-        <h2 className={heading}>Recent</h2>
-        <Button data-fallback icon="library" aria-haspopup="dialog" onClick={() => set({ drawer: true })}>
-          See all
-        </Button>
-      </div>
-      <ul data-list className="relative -mx-2 mt-4 flex flex-col gap-0.5">
-        <AnimatePresence initial={false} mode="popLayout">
-          {latest.map((job, i) => (
-            <Entry key={job.id} job={job} current={false} gettingModel={gettingModel} place={i} names={!wide && !drawer} onAction={act} />
           ))}
         </AnimatePresence>
       </ul>

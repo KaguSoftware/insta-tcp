@@ -87,6 +87,13 @@ class JobList(Wire):
     total: int
 
 
+class Stats(Wire):
+    transcripts: int
+    seconds: float
+    last_week: int
+    running: int
+
+
 class Models(Wire):
     transcribe: str
     translate: str

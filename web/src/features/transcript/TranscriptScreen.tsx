@@ -11,6 +11,7 @@ import { slideCount, slidesHtml, slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
 import type { Job, TranscriptLang } from "@/lib/types";
 import { Cover } from "../library/Entry";
+import { goNew, HISTORY } from "../shared/nav";
 import { Reading } from "../shared/Reading";
 import { ariaKeys, keyLabel, useShortcut } from "../shared/shortcuts";
 import { StateMessage } from "../shared/StateMessage";
@@ -79,7 +80,7 @@ export function TranscriptScreen({ id }: { id: string }) {
       <title>insa-url</title>
       {missing ? (
         <StateMessage state="asleep" title="That transcript is not here.">
-          <Button variant="primary" icon="plus" onClick={() => router.push("/")}>
+          <Button variant="primary" icon="plus" onClick={() => goNew(`/t/${id}`, router.push)}>
             New transcript
           </Button>
         </StateMessage>
@@ -216,7 +217,7 @@ function Reader({ job }: { job: Job }) {
         return false;
       },
     );
-    router.push("/");
+    router.push(HISTORY);
     toast({
       title: "Deleted",
       action: {
@@ -576,7 +577,7 @@ function Reader({ job }: { job: Job }) {
               </StateMessage>
             ) : silent ? (
               <StateMessage title="No speech was found in this video.">
-                <Button variant="primary" icon="plus" onClick={() => router.push("/")}>
+                <Button variant="primary" icon="plus" onClick={() => goNew(`/t/${job.id}`, router.push)}>
                   Try another one
                 </Button>
               </StateMessage>

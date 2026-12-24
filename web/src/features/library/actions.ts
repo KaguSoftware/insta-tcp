@@ -9,6 +9,7 @@ import { slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { copyText } from "../transcript/clipboard";
+import { HISTORY } from "../shared/nav";
 import { returned } from "./Entry";
 
 export type Action = "copy" | "open" | "cancel" | "retry" | "delete";
@@ -77,7 +78,7 @@ export function useJobActions() {
       const fallback = from?.closest("[data-library]")?.querySelector<HTMLElement>("[data-fallback]");
       const open = current.current === `/t/${job.id}`;
       hide(job.id, true);
-      if (open) router.push(next ? `/t/${next}` : "/");
+      if (open) router.push(next ? `/t/${next}` : HISTORY);
       // After the row and its menu have gone, or the menu takes focus back to nothing.
       setTimeout(() => {
         const target = (from && next && row(from, next)) || fallback;

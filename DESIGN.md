@@ -1,12 +1,12 @@
 # Design
 
-**A blank page that fills with words.** One field, a library beside it, and a transcript that reads like an article. No dashboard, no cards. Premium comes from restraint: spacing, type and timing. The mascot is the only cartoon on the page and the only thing with personality.
+**A blank page that fills with words.** A few plain pages, and a transcript that reads like an article. No cards. Premium comes from restraint: spacing, type and timing. The mascot is the only cartoon on the page and the only thing with personality.
 
 **It should feel like a Kindle in dark mode.** Dark is the default theme: a dim near-black page, warm grey text that never reaches white, no glow, no colour, nothing asking for attention. You forget the app and read.
 
 ## Rules
 - Two typefaces with separate jobs. Literata (`font-read`) for everything the video said and for transcript titles. Atkinson Hyperlegible Next (`font-body`) for the interface around it. Hierarchy comes from size, weight (400, 500, 650) and space.
-- Neutral tokens from `globals.css` only. One filled button per view, for the thing people came to do. No outlines around things, no gradients, no badges, chips, coloured status pills or icon-in-a-circle. Shadow only on the field, menus, dialogs and the player.
+- Neutral tokens from `globals.css` only. One filled button per view, for the thing people came to do. No outlines around things, no gradients (except the dark foot under a title on a cover), no badges, chips, coloured status pills or icon-in-a-circle. Shadow only on the field, menus, dialogs and the player.
 - Separate with space first, then one `--line`. Never box a list.
 - Actions look like buttons. Anything clickable has a resting shape, an icon plus a word, or sits in an obvious list. Plain grey text is for information only, never for an action. Nothing important appears only on hover.
 - Left aligned, one column, 640px wide, generous top margin. Transcript body about 21px on 1.62 leading.
@@ -17,15 +17,21 @@
 ## Navigation
 Everything is at most two clicks away, and people always see where they are and how to leave.
 
-**Sidebar** (from 1024px, 272px wide, always there, can be collapsed; the choice is remembered). Top to bottom: the cat's head and "insa-url", which go home; **New transcript**, a full-width secondary button; search (Ctrl K); then the library, newest first under Today, Yesterday, Earlier this week, and months. Each entry has a small cover, a two-line title, and one line of details: author and length, or the stage and a progress hairline while it runs, or "Failed" in the danger colour. The open transcript is clearly marked. A more button on every entry, always visible and quiet, holds Copy text, Open original, Retry or Cancel, Delete. The library scrolls by itself; the rest stays put. It sits on `--ground` with one `--line` at its edge.
+**Sidebar** (from 1024px, 272px wide, can be collapsed; the choice is remembered). It holds pages, not transcripts. Top to bottom: the cat's head and "insa-url", which go to the dashboard, with the collapse button beside them; search (Ctrl K); then **Dashboard**, **New** and **History**, each an icon and a word, the current one clearly marked. At the foot, one row of three icon buttons with tooltips: keyboard shortcuts, phone, settings. When an update is ready, **Restart to update** sits above that row. It sits on `--ground` with one `--line` at its edge.
 
-**Below 1024px** a top bar holds a Library button (icon and word), the cat, and New. Library opens the same list in a drawer from the left.
+**Collapsed**, the same things in the same order are icons with tooltips. The button that opens it again is at the top and shows the same panel icon as the one that closed it, so it is never in doubt how to get the sidebar back.
 
-**Shortcuts** work everywhere they make sense, never while typing, and are never required. Shown in tooltips and menus; `?` or "Keyboard shortcuts" at the foot of the sidebar opens the full list.
+**Below 1024px** a top bar holds **Menu** (icon and word), the cat, and New. Menu opens the same pages and the same foot in a drawer from the left. Search is on the History page there.
+
+**Shortcuts** work everywhere they make sense, never while typing, and are never required. Shown in tooltips and menus; `?` or the keyboard icon at the foot of the sidebar opens the full list.
 Anywhere: Ctrl K or / search, N new, Ctrl B show or hide the sidebar, Alt Up and Alt Down previous and next transcript, ? list, Esc close. On a transcript: Space play, Left and Right 5 seconds, C copy, E export, T times, O original or English, F follow along, Delete with undo. In the library: Up, Down, Enter.
 
 ## Screens
-**New (`/`)**: the page belongs to one job. The cat sits on the field, a little above centre on a wide screen and near the top on a phone. In the field: the text, and **Transcribe**, the one filled button. Under it two visible secondary buttons with icons, **Paste link** (reads the clipboard in one click) and **Choose a file** (on a phone they are side by side, equal width, 48px high), then one reserved line that says files can be dropped anywhere or says what went wrong. While videos are running they appear below as "In progress" with stage, progress and Cancel. Below 1024px, where the sidebar is hidden, the three newest transcripts follow as "Recent" with a **See all** button that opens the library drawer. With an empty library, three short plain steps say how it works.
+**Dashboard (`/`)**: what is going on, at a glance. **New transcript**, the one filled button, with **Paste link** beside it. Then "In progress" while something runs, "Recent" with the five newest and **See all**, and one quiet line of totals: transcripts, time transcribed, how many in the last 7 days. Plain rows and text, no cards or charts. With an empty library, three short plain steps say how it works.
+
+**New (`/new`)**: the page belongs to one job. The cat sits on the field, a little above centre on a wide screen and near the top on a phone. In the field: the text, and **Transcribe**, the one filled button. Under it two visible secondary buttons with icons, **Paste link** (reads the clipboard in one click) and **Choose a file** (on a phone they are side by side, equal width, 48px high), then one reserved line that says files can be dropped anywhere or says what went wrong. While videos are running they appear below as "In progress" with stage, progress and Cancel. With an empty library, three short plain steps say how it works.
+
+**History (`/history`)**: every transcript, newest first under Today, Yesterday, Earlier this week, and months. Each entry has a small cover, a two-line title, and one line of details: author and length, or the stage and a progress hairline while it runs, or "Failed" in the danger colour. A more button on every entry, always visible and quiet, holds Copy text, Open original, Retry or Cancel, Delete. **List** or **Grid**, remembered, sits beside the heading. In the grid each entry is its cover at 3:4 with the title and details over the foot of the picture, two across on a phone and three on a wide screen. In both, the title leads in size and weight, and the details are small and quiet. Searching, from the sidebar or here, replaces the list with what matches.
 
 **Transcript (`/t/<id>`)**: title, one line of facts, then one toolbar, in order of use: **Copy** (the filled button), **Export** (menu), **Play**, then the Original / English switch when the video is not in English, and at the far end **Aa** and **more** (Open original post, Show caption, Delete). All icon plus word at 40px, except Aa and more. The toolbar sticks to the top while reading, together with a shortened title, in one 56px strip. Then the transcript. Submitting a single link goes straight here and the words arrive live, with the cat at the end of the text, listening. When done, clicking a sentence plays from it and the spoken sentence gets a quiet `--mark`.
 
@@ -33,7 +39,9 @@ Anywhere: Ctrl K or / search, N new, Ctrl B show or hide the sidebar, Alt Up and
 
 **Player**: appears after Play is pressed, as a strip docked to the bottom of the reading area. It takes its own space and never covers text: play or pause, back and forward 5 seconds, the track, time, speed, Follow along, and close.
 
-**Aa**: text size (five steps), Show times, and theme (Dark, Light, System). It lives in the toolbar on a transcript and at the foot of the sidebar elsewhere.
+**Aa**: text size (five steps), Show times, and theme (Dark, Light, System). It lives in the toolbar on a transcript.
+
+**Settings**: a panel from the settings icon at the foot of the sidebar, on every page: text size, theme, the version, **Check for updates**, and a switch for checking automatically.
 
 **Empty, error, not found**: the cat, one sentence, and one filled button that solves it.
 
@@ -49,5 +57,5 @@ Animation is part of the design. Each one explains a change; together they feel 
 Nothing loops except the cat, nothing plays on load, and nothing delays an action. Reduced motion turns movement into short fades.
 
 ## Phone access
-"Use on your phone" sits at the foot of the sidebar, with a phone icon. It opens a dialog: a switch, one sentence on what it does, then a QR code drawn by us, the address in plain text, the time left, and the paired phones with a Remove button each. The phone sees the same app, installable to the home screen, with a "Connected to your PC" note only when the connection is lost.
+The phone icon sits at the foot of the sidebar. It opens a dialog: a switch, one sentence on what it does, then a QR code drawn by us, the address in plain text, the time left, and the paired phones with a Remove button each. The phone sees the same app, installable to the home screen, with a "Connected to your PC" note only when the connection is lost.
 

@@ -15,19 +15,34 @@ const json = (status: number, body: string) =>
 const failure = (status: number, code: string, message: string, hint: string) =>
   json(status, JSON.stringify({ error: { code, message, hint } }));
 
-const unavailable = () =>
-  failure(503, "internal", "Phone access is not available.", "Close insa-url, then start it again.");
+interface Target {
+  socketPath: string | undefined;
+  key: string | undefined;
+  /** What to call it when it cannot be reached, and what to tell a phone that tries. */
+  what: string;
+  fromPhone: string;
+}
 
 /** Relays one management request, after the same checks as every other one. */
-export async function relay(request: Request, path: string): Promise<Response> {
+export const relay = (request: Request, path: string): Promise<Response> =>
+  relayTo(request, path, {
+    socketPath: process.env.INSA_GATEWAY_PIPE,
+    key: process.env.INSA_GATEWAY_KEY,
+    what: "Phone access",
+    fromPhone: "Manage phones on the PC.",
+  });
+
+export async function relayTo(request: Request, path: string, target: Target): Promise<Response> {
+  const unavailable = () =>
+    failure(503, "internal", `${target.what} is not available.`, "Close insa-url, then start it again.");
   const refused = reject(request);
   if (refused) return refused;
   // The gateway already refuses these paths; this is the second lock on that door.
   if (request.headers.has("x-insa-via")) {
-    return failure(403, "forbidden", "This request was blocked.", "Manage phones on the PC.");
+    return failure(403, "forbidden", "This request was blocked.", target.fromPhone);
   }
 
-  const { INSA_GATEWAY_PIPE: socketPath, INSA_GATEWAY_KEY: key } = process.env;
+  const { socketPath, key } = target;
   if (!socketPath || !key) return unavailable();
 
   const body = request.method === "PUT" ? await request.text() : "";

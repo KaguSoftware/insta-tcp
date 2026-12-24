@@ -3,9 +3,15 @@ import { spring } from "@/components/ui/spring";
 import { getState, set } from "@/lib/store";
 import { restorePlace, topPlace } from "./place";
 
+// The pages. A transcript is `/t/<id>`.
+export const HOME = "/";
+export const NEW = "/new";
+export const HISTORY = "/history";
+
 export const FIELD = "link-field";
 export const SIDE_SEARCH = "side-search";
-export const DRAWER_SEARCH = "drawer-search";
+/** The search field on the History page, shown below 1024px. */
+export const PAGE_SEARCH = "page-search";
 
 const wide = () => matchMedia("(min-width: 64rem)").matches;
 
@@ -17,13 +23,13 @@ export const takeWanted = () => {
   return was;
 };
 
-/** New transcript: go to the start, ready to paste. */
+/** New transcript: go to the New page, ready to paste. */
 export function goNew(path: string, push: (href: string) => void) {
   set({ drawer: false, notice: null });
-  if (path === "/") document.getElementById(FIELD)?.focus();
+  if (path === NEW) document.getElementById(FIELD)?.focus();
   else {
     wanted = true;
-    push("/");
+    push(NEW);
   }
 }
 
@@ -76,14 +82,21 @@ export function toggleSidebar() {
   else set({ drawer: !getState().drawer });
 }
 
-/** Ctrl K, wherever the library happens to be. */
-export function goSearch() {
+/** Focuses a field that may still be on its way, with the page that holds it. */
+function focusWhenThere(id: string, tries = 40) {
+  const field = document.getElementById(id);
+  if (field) field.focus();
+  else if (tries) setTimeout(() => focusWhenThere(id, tries - 1), 50);
+}
+
+/** Ctrl K: the sidebar's search where there is one, the History page's where there is not. */
+export function goSearch(path: string, push: (href: string) => void) {
   if (wide()) {
     if (railed()) setRail(false);
     document.getElementById(SIDE_SEARCH)?.focus();
     return;
   }
-  set({ drawer: true });
-  // After the drawer has mounted and taken its own first focus.
-  setTimeout(() => document.getElementById(DRAWER_SEARCH)?.focus(), 80);
+  set({ drawer: false });
+  if (path !== HISTORY) push(HISTORY);
+  focusWhenThere(PAGE_SEARCH);
 }

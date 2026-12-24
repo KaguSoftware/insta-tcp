@@ -321,6 +321,18 @@ describe("attacks with a paired phone's address", () => {
     assert.ok(allowedTarget("/api/remotely"));
   });
 
+  test("a phone cannot reach updating, however it is spelled", async () => {
+    const before = seen.length;
+    const paths = [
+      "/api/update", "/api/update/install", "/api/update/check", "/api/UPDATE", "/API/Update/Install",
+      "/api/%75pdate", "/api/jobs/../update", "/api//update", "/api/update/",
+    ];
+    for (const path of paths) assert.equal(await status(head(`GET ${path} HTTP/1.1`)), 403, path);
+    assert.equal(seen.length, before);
+    assert.equal(allowedTarget("/api/update?x=1"), false);
+    assert.ok(allowedTarget("/api/updates"));
+  });
+
   test("the app sees its own Host and Origin, no cookie and no smuggled headers", async () => {
     const answer = await phone.send("/api/jobs", {
       method: "POST",

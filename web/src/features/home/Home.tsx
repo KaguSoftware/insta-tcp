@@ -11,7 +11,7 @@ import { addFiles, addLinks, pasteLink } from "../shared/intake";
 import { useRoomy, useSecure } from "../shared/media";
 import { FIELD, takeWanted } from "../shared/nav";
 import { useStore } from "../shared/useStore";
-import { InProgress, Recent, Steps } from "./Sections";
+import { InProgress, Steps } from "./Sections";
 
 const text = "col-start-1 row-start-1 min-w-0 py-2.5 text-base leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap";
 
@@ -79,7 +79,7 @@ export function Home() {
 
   return (
     <main className="mx-auto w-full max-w-[40rem] px-5 pt-[clamp(1rem,4svh,4rem)] pb-24 sm:pt-[clamp(2rem,10svh,7rem)] lg:pt-[clamp(4rem,20svh,13rem)]">
-      <title>insa-url</title>
+      <title>New transcript</title>
       <h1 className="sr-only">Turn videos and carousels into text</h1>
       <div ref={cat} className="relative z-10 mr-32 ml-auto w-fit origin-bottom sm:mr-[10.5rem]">
         <Mascot
@@ -167,7 +167,6 @@ export function Home() {
 
       <div className="*:mt-10 [&>*:first-child]:mt-0">
         <InProgress />
-        <Recent />
         <Steps />
       </div>
     </main>

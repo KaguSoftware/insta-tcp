@@ -21,6 +21,22 @@ export function spoken(seconds: number): string {
   return rest ? `${count(Math.floor(minutes / 60), "hour")} ${count(rest, "minute")}` : count(minutes / 60, "hour");
 }
 
+/** The dashboard's one line: how many, how long, how many lately. */
+export function totals({ transcripts, seconds, lastWeek }: { transcripts: number; seconds: number; lastWeek: number }): string {
+  if (!transcripts) return "No transcripts yet";
+  const parts = [count(transcripts, "transcript")];
+  const minutes = Math.round(seconds / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  // Slides have no length, so a library of them says nothing about time.
+  if (seconds > 0) {
+    const length = !minutes ? "under 1 min" : [h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+    parts.push(`${length} transcribed`);
+  }
+  parts.push(`${lastWeek || "none"} in the last 7 days`);
+  return parts.join(", ");
+}
+
 /** 0 to 1 as "40%". Null when unknown. */
 export function percent(value: number | null | undefined): string | null {
   return typeof value === "number" ? `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%` : null;

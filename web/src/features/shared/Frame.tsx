@@ -2,110 +2,194 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { Icon } from "@/components/icons";
-import { Button, IconButton, Tooltip } from "@/components/ui";
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { Icon, type IconName } from "@/components/icons";
+import { Button, IconButton, SearchField, Tooltip } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { getState, set } from "@/lib/store";
-import { Library } from "../library/Library";
+import { useEscapeClears } from "../library/Library";
 import { CatHead } from "./CatHead";
-import { useWide } from "./media";
-import { DRAWER_SEARCH, goNew, goSearch, setRail, SIDE_SEARCH } from "./nav";
-import { Reading } from "./Reading";
+import { goNew, goSearch, HISTORY, HOME, NEW, setRail, SIDE_SEARCH } from "./nav";
+import { Restart } from "./Restart";
+import { Settings } from "./Settings";
 import { ariaKeys, keyLabel, useMac } from "./shortcuts";
 import { useStore } from "./useStore";
 
-function Brand() {
+const PAGES: { href: string; icon: IconName; label: string }[] = [
+  { href: HOME, icon: "home", label: "Dashboard" },
+  { href: NEW, icon: "plus", label: "New" },
+  { href: HISTORY, icon: "history", label: "History" },
+];
+
+/** The three pages, as words beside icons or as icons alone. */
+function Pages({ compact = false }: { compact?: boolean }) {
+  const router = useRouter();
+  const path = usePathname();
+  const mac = useMac();
+
+  const open = (e: MouseEvent, href: string) => {
+    // A new tab or window is the browser's business.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    set({ drawer: false });
+    if (href !== NEW) return;
+    // New also puts the cursor in the field, including when already there.
+    e.preventDefault();
+    goNew(path, router.push);
+  };
+
   return (
-    <Link href="/" onClick={() => set({ drawer: false })} className="flex h-11 min-w-0 items-center gap-2.5 rounded-control px-2 font-[650] tracking-tight">
-      <CatHead />
-      insa-url
-    </Link>
+    <nav aria-label="Pages" className={compact ? "" : "px-3"}>
+      <ul className="flex flex-col gap-1">
+        {PAGES.map(({ href, icon, label }) => {
+          const link = (
+            <Link
+              href={href}
+              aria-label={compact ? label : undefined}
+              aria-current={path === href ? "page" : undefined}
+              aria-keyshortcuts={href === NEW ? ariaKeys("new", mac ?? false) : undefined}
+              onClick={(e) => open(e, href)}
+              className={`here relative flex items-center rounded-control font-medium transition-transform duration-100 hover:bg-fill active:scale-[0.97] ${
+                compact ? "size-10 justify-center [--here-at:-0.5rem] pointer-coarse:size-11" : "h-10 gap-3 px-3 [--here-at:-0.5rem] pointer-coarse:h-11"
+              }`}
+            >
+              <Icon name={icon} />
+              {compact ? null : label}
+            </Link>
+          );
+          const keys = href === NEW && mac !== null ? keyLabel("new", mac) : undefined;
+          return (
+            <li key={href}>
+              {compact || href === NEW ? (
+                <Tooltip content={href === NEW ? "New transcript" : label} shortcut={keys} side="right">
+                  {link}
+                </Tooltip>
+              ) : (
+                link
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 
-/** Settings sit at the foot. Text size moves to the toolbar on a transcript. */
-function Foot() {
-  const path = usePathname();
+/** Shortcuts, phone and settings: a row, or a stack in the rail. */
+function Foot({ compact = false }: { compact?: boolean }) {
   const remote = useStore((s) => s.remote);
   const mac = useMac() ?? false;
+  const side = compact ? "right" : "top";
   return (
-    <div className="flex shrink-0 flex-col gap-1 border-t border-line px-3 py-2">
+    <div className={compact ? "flex flex-col items-center gap-1" : "flex shrink-0 items-center gap-1 border-t border-line px-3 py-2"}>
+      <IconButton
+        icon="keyboard"
+        label="Keyboard shortcuts"
+        shortcut={keyLabel("help", mac)}
+        tooltipSide={side}
+        aria-haspopup="dialog"
+        aria-keyshortcuts={ariaKeys("help", mac)}
+        className="pointer-coarse:hidden"
+        onClick={() => set({ drawer: false, panel: "shortcuts" })}
+      />
       {remote === "yes" ? (
-        <Button variant="quiet" icon="phone" className="w-full justify-start!" aria-haspopup="dialog" onClick={() => set({ drawer: false, panel: "phone" })}>
-          Use on your phone
-        </Button>
+        <IconButton icon="phone" label="Use on your phone" tooltipSide={side} aria-haspopup="dialog" onClick={() => set({ drawer: false, panel: "phone" })} />
       ) : null}
-      <div className="flex items-center gap-2">
-        <Tooltip content="All shortcuts" shortcut={keyLabel("help", mac)}>
-          <Button
-            variant="quiet"
-            icon="keyboard"
-            className="min-w-0 flex-1 justify-start! pointer-coarse:hidden"
-            aria-haspopup="dialog"
-            aria-keyshortcuts={ariaKeys("help", mac)}
-            onClick={() => set({ drawer: false, panel: "shortcuts" })}
-          >
-            Keyboard shortcuts
-          </Button>
-        </Tooltip>
-        {path.startsWith("/t/") ? null : <Reading />}
-      </div>
+      <Settings />
     </div>
   );
 }
 
-const rail =
-  "flex w-full flex-col items-center gap-1 rounded-control py-2.5 text-xs text-muted transition-transform duration-100 hover:bg-fill hover:text-text active:scale-[0.97]";
+/** Typing here searches: the results are on the History page, so it opens while the cursor stays put. */
+function SideSearch() {
+  const router = useRouter();
+  const path = usePathname();
+  const mac = useMac();
+  const query = useStore((s) => s.query);
+  // Set from the first letter until the page has arrived, so it is asked for once.
+  const going = useRef(false);
+  useEffect(() => {
+    going.current = false;
+  }, [path]);
+  useEscapeClears(SIDE_SEARCH);
+
+  const down = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowDown" || e.altKey || e.ctrlKey || e.metaKey) return;
+    const row = document.querySelector<HTMLElement>("main a[data-row]");
+    if (!row) return;
+    e.preventDefault();
+    row.focus();
+  };
+
+  return (
+    <SearchField
+      id={SIDE_SEARCH}
+      label="Search transcripts"
+      placeholder="Search"
+      shortcut={mac === null ? undefined : keyLabel("search", mac)}
+      aria-keyshortcuts={ariaKeys("search", mac ?? false)}
+      value={query}
+      onKeyDown={down}
+      onValueChange={(next) => {
+        set({ query: next });
+        if (!next || path === HISTORY || going.current) return;
+        going.current = true;
+        router.push(HISTORY);
+      }}
+    />
+  );
+}
 
 export function Sidebar() {
   const router = useRouter();
   const path = usePathname();
-  const wide = useWide();
   const mac = useMac();
-  const keys = (name: "sidebar" | "new" | "search") => (mac === null ? undefined : keyLabel(name, mac));
+  const keys = (name: "sidebar" | "search") => (mac === null ? undefined : keyLabel(name, mac));
   return (
-    <aside data-sidebar aria-label="Library" className="sticky top-0 hidden h-dvh min-w-0 border-r border-line bg-ground lg:block">
+    <aside data-sidebar aria-label="Sidebar" className="sticky top-0 hidden h-dvh min-w-0 border-r border-line bg-ground lg:block">
       <div className="side-full flex flex-col">
         <div className="flex shrink-0 items-center justify-between gap-2 px-2 py-2">
-          <Brand />
+          <Link href={HOME} className="flex h-11 min-w-0 items-center gap-2.5 rounded-control px-2 font-[650] tracking-tight">
+            <CatHead />
+            insa-url
+          </Link>
           <IconButton
             id="side-collapse"
-            icon="chevron"
+            icon="sidebar"
             label="Collapse sidebar"
             tooltipSide="right"
             shortcut={keys("sidebar")}
             aria-keyshortcuts={ariaKeys("sidebar", mac ?? false)}
             onClick={() => setRail(true)}
-            className="[&_svg]:rotate-90"
           />
         </div>
-        <Library searchId={SIDE_SEARCH} names={wide} />
+        <div className="flex shrink-0 flex-col px-3 pb-3">
+          <SideSearch />
+        </div>
+        <Pages />
+        <div className="mt-auto px-3 py-2">
+          <Restart />
+        </div>
         <Foot />
       </div>
-      <div className="side-rail flex flex-col items-center gap-2 px-1.5 py-2">
-        <Link href="/" aria-label="insa-url, home" className="grid size-11 place-items-center rounded-control">
+      <div className="side-rail flex flex-col items-center gap-1 px-1.5 py-2">
+        <Link href={HOME} aria-label="insa-url, home" className="grid size-11 shrink-0 place-items-center rounded-control">
           <CatHead />
         </Link>
-        <Tooltip content="Show the sidebar" shortcut={keys("sidebar")} side="right">
-          <button type="button" id="side-expand" className={`${rail} mt-1`} aria-keyshortcuts={ariaKeys("sidebar", mac ?? false)} onClick={() => setRail(false)}>
-            <Icon name="library" />
-            Library
-          </button>
-        </Tooltip>
-        <Tooltip content="New transcript" shortcut={keys("new")} side="right">
-          <button type="button" className={`here relative ${rail} [--here-at:-0.375rem]`} aria-current={path === "/" ? "page" : undefined} onClick={() => goNew(path, router.push)}>
-            <Icon name="plus" />
-            New
-          </button>
-        </Tooltip>
-        <Tooltip content="Search" shortcut={keys("search")} side="right">
-          <button type="button" className={rail} onClick={goSearch}>
-            <Icon name="search" />
-            Search
-          </button>
-        </Tooltip>
-        <div className="mt-auto">{path.startsWith("/t/") ? null : <Reading />}</div>
+        <IconButton
+          id="side-expand"
+          icon="sidebar"
+          label="Show the sidebar"
+          tooltipSide="right"
+          shortcut={keys("sidebar")}
+          aria-keyshortcuts={ariaKeys("sidebar", mac ?? false)}
+          onClick={() => setRail(false)}
+        />
+        <IconButton icon="search" label="Search" tooltipSide="right" shortcut={keys("search")} onClick={() => goSearch(path, router.push)} />
+        <Pages compact />
+        <div className="mt-auto flex flex-col items-center gap-1">
+          <Restart compact />
+          <Foot compact />
+        </div>
       </div>
     </aside>
   );
@@ -115,7 +199,6 @@ export function TopBar() {
   const router = useRouter();
   const path = usePathname();
   const open = useStore((s) => s.drawer);
-  const wide = useWide();
 
   // Going back or forward leaves the drawer behind, and so does a window wide enough for the sidebar.
   useEffect(() => {
@@ -133,19 +216,22 @@ export function TopBar() {
     <>
       <header className="sticky top-0 z-40 border-b border-line bg-ground pt-[env(safe-area-inset-top)] lg:hidden">
         <div className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-2 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-          <Button icon="library" className="justify-self-start" aria-expanded={open} aria-haspopup="dialog" onClick={() => set({ drawer: true })}>
-            Library
+          <Button icon="menu" className="justify-self-start" aria-expanded={open} aria-haspopup="dialog" onClick={() => set({ drawer: true })}>
+            Menu
           </Button>
-          <Link href="/" aria-label="insa-url, home" className="grid size-11 place-items-center rounded-control">
+          <Link href={HOME} aria-label="insa-url, home" className="grid size-11 place-items-center rounded-control">
             <CatHead size={30} />
           </Link>
-          <Button icon="plus" className="here here-flat justify-self-end" aria-current={path === "/" ? "page" : undefined} onClick={() => goNew(path, router.push)}>
+          <Button icon="plus" className="here here-flat justify-self-end" aria-current={path === NEW ? "page" : undefined} onClick={() => goNew(path, router.push)}>
             New
           </Button>
         </div>
       </header>
-      <Sheet side="left" flush title="Library" open={open} onOpenChange={(drawer) => set({ drawer })}>
-        <Library searchId={DRAWER_SEARCH} names={!wide && open} />
+      <Sheet side="left" flush title="Menu" open={open} onOpenChange={(drawer) => set({ drawer })}>
+        <Pages />
+        <div className="mt-auto px-3 py-2">
+          <Restart />
+        </div>
         <Foot />
       </Sheet>
     </>

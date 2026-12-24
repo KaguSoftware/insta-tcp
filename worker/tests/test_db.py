@@ -1,9 +1,11 @@
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.db import Database
+from app import db as db_module
+from app.db import Database, now
 from app.schemas import Segment
 
 
@@ -135,3 +137,60 @@ def test_upgraded_and_new_databases_have_the_same_columns(tmp_path):
         )
         db.close()
     assert columns[0] == columns[1]
+
+
+@pytest.fixture
+def empty(tmp_path):
+    database = Database(tmp_path / "stats.db")
+    database.open()
+    yield database
+    database.close()
+
+
+def add(database, status, **fields):
+    number = database.conn.execute("SELECT count(*) FROM jobs").fetchone()[0]
+    database.insert(id=f"{number:032}", kind="file", status=status, **fields)
+
+
+def counts(database):
+    return database.stats().model_dump(by_alias=True)
+
+
+def test_stats_of_an_empty_library(empty):
+    assert counts(empty) == {
+        "transcripts": 0, "seconds": 0, "lastWeek": 0, "running": 0,
+    }  # fmt: skip
+
+
+def test_stats_over_a_mixed_library(empty):
+    add(empty, "done", duration=10.5)
+    add(empty, "done", duration=None, slides=3)
+    add(empty, "done", duration=2.0, translation="done")
+    add(empty, "done", duration=1.0, translation="error")
+    add(empty, "done", duration=4.0, translation="queued")
+    add(empty, "done", duration=8.0, translation="running")
+    add(empty, "error", duration=100.0)
+    add(empty, "cancelled", duration=100.0)
+    add(empty, "queued")
+    add(empty, "downloading")
+    add(empty, "transcribing", duration=100.0)
+    add(empty, "done", duration=100.0, deleted_at=1.0)
+    add(empty, "queued", deleted_at=1.0)
+    add(empty, "done", duration=100.0, translation="running", deleted_at=1.0)
+    assert counts(empty) == {
+        "transcripts": 6, "seconds": 25.5, "lastWeek": 6, "running": 5,
+    }  # fmt: skip
+
+
+def test_stats_last_week_includes_exactly_seven_days(empty, monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(db_module, "datetime", Frozen)
+    week = timedelta(days=7)
+    for ago in (timedelta(), week, week + timedelta(milliseconds=1)):
+        add(empty, "done", created_at=now(ago))
+    stats = empty.stats()
+    assert (stats.transcripts, stats.last_week) == (3, 2)

@@ -1,4 +1,4 @@
-import type { ApiError, CreateResult, Job, JobList, Transcript, TranscriptLang } from "./types";
+import type { ApiError, CreateResult, Job, JobList, Stats, Transcript, TranscriptLang, Update } from "./types";
 
 export class ApiFailure extends Error {
   readonly error: ApiError;
@@ -63,6 +63,12 @@ export const api = {
     }),
   pairingCode: () => post<{ url: string; expiresAt: string }>("/remote/code"),
   removeDevice: (id: string) => request<Remote>(`/remote/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  stats: (signal?: AbortSignal) => request<Stats>("/stats", { signal }),
+  update: () => request<Update>("/update"),
+  setAutoUpdate: (auto: boolean) =>
+    request<Update>("/update", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto }) }),
+  checkUpdate: () => post<Update>("/update/check"),
+  installUpdate: () => post<Update>("/update/install"),
   list(q: string, offset: number, signal?: AbortSignal) {
     const query = new URLSearchParams({ limit: "50", offset: String(offset) });
     if (q) query.set("q", q);

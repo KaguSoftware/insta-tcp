@@ -56,9 +56,12 @@ export interface Found {
   failed?: string;
 }
 
+// Kept past the page, so coming back to a search shows its results at once.
+let lastFound: Found | null = null;
+
 /** Server search. Old results stay on screen until new ones land. */
 export function useSearch(query: string): Found | null {
-  const [result, setResult] = useState<Found | null>(null);
+  const [result, setResult] = useState<Found | null>(() => (lastFound?.query === query ? lastFound : null));
   if (!query && result) setResult(null);
   useEffect(() => {
     if (!query) return;
@@ -66,7 +69,8 @@ export function useSearch(query: string): Found | null {
     const timer = setTimeout(async () => {
       try {
         const found = await api.list(query, 0, abort.signal);
-        setResult({ query, jobs: found.jobs, total: found.total });
+        lastFound = { query, jobs: found.jobs, total: found.total };
+        setResult(lastFound);
       } catch (cause) {
         if (!abort.signal.aborted) setResult({ query, jobs: [], total: 0, failed: toApiError(cause).message });
       }

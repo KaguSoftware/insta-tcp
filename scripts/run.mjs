@@ -2,7 +2,7 @@
 //   node scripts/run.mjs <dev|start|launch|install|build|check> [--open]
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, statSync, watch } from "node:fs";
+import { chmodSync, existsSync, readdirSync, statSync, watch } from "node:fs";
 import { get } from "node:http";
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
@@ -23,6 +23,8 @@ import {
   venvPython,
   windowTitle,
 } from "./platform.mjs";
+import { createControlServer } from "./gateway.mjs";
+import { createUpdater } from "./update.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const web = join(root, "web");
@@ -180,10 +182,15 @@ async function serve(mode, open) {
     reaper.unref();
   }
 
+  let updates = null; // the updater and the server it is reached through
+
   async function stop(code, grace = 0) {
     if (stopping) return;
     stopping = true;
     process.exitCode = code;
+    updates?.updater.close();
+    updates?.server.close();
+    updates?.server.closeAllConnections();
     // Give them a moment to finish on their own: on Windows Ctrl+C reached them too,
     // elsewhere they are asked here.
     children.forEach((child) => child.pid && endTree(child.pid));
@@ -263,12 +270,33 @@ async function serve(mode, open) {
     INSA_GATEWAY_PIPE: socketPath(`insa-${secret().slice(0, 24)}`),
     INSA_GATEWAY_KEY: secret(),
   };
+  // Updates are done here, and asked for over a second pipe of the same kind.
+  const updateChannel = {
+    INSA_UPDATE_PIPE: socketPath(`insa-${secret().slice(0, 24)}`),
+    INSA_UPDATE_KEY: secret(),
+  };
+  const updater = createUpdater({
+    root,
+    home: process.env.INSA_HOME || root,
+    running: async () => {
+      const response = await fetch(`http://127.0.0.1:${workerPort}/api/stats`, { signal: AbortSignal.timeout(5000) });
+      return response.ok ? (await response.json()).running : null;
+    },
+    quit: () => stop(0),
+  });
+  const server = createControlServer(updater, updateChannel.INSA_UPDATE_KEY);
+  server.on("error", (error) => console.error(`Updates are not available: ${error.message}`));
+  server.listen(updateChannel.INSA_UPDATE_PIPE, () => {
+    if (!isWindows()) chmodSync(updateChannel.INSA_UPDATE_PIPE, 0o600);
+  });
+  updates = { updater, server };
   const gateway = join(root, "scripts", "gateway.mjs");
   start("phone ", process.execPath, [gateway], root, { ...channel, INSA_UPSTREAM_PORT: String(webPort) }, true);
   start("web   ", process.execPath, [...keepTitleArgs(), next, mode === "dev" ? "dev" : "start", "-H", "127.0.0.1", "-p", String(webPort)], web, {
     INSA_WORKER_PORT: String(workerPort),
     INSA_DEV_PORT: String(webPort),
     ...channel,
+    ...updateChannel,
   });
 
   const waiting = [`http://127.0.0.1:${workerPort}/api/health`, `http://127.0.0.1:${webPort}/`];
@@ -285,6 +313,7 @@ async function serve(mode, open) {
   if (stopping) return;
 
   console.log(`\n  insa-url is ready at ${address}\n  Press Ctrl+C to stop.\n`);
+  updater.start();
   if (open) {
     const [command, args] = openCommand(address);
     spawn(command, args, { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
@@ -292,7 +321,9 @@ async function serve(mode, open) {
 }
 
 const [mode = "start", ...flags] = process.argv.slice(2);
-const open = flags.includes("--open") && !process.env.INSA_NO_OPEN;
+// After an update the page is already open. INSA_NO_OPEN is not used for that, because
+// launch.cmd also reads it to decide whether to keep a failed window open.
+const open = flags.includes("--open") && !process.env.INSA_NO_OPEN && !process.env.INSA_NO_BROWSER;
 const [major, minor] = process.versions.node.split(".").map(Number);
 
 try {

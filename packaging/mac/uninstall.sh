@@ -46,7 +46,7 @@ main() {
 
   if [ -d "$support" ]; then
     rm -rf "${support:?}/versions" "${support:?}/models" "${support:?}/logs" "${support:?}/run" \
-      "${support:?}/.installing" "${support:?}"/.download.*
+      "${support:?}/updates" "${support:?}/.installing" "${support:?}"/.download.*
     rm -f "${support:?}/current" "${support:?}/current.new" "${support:?}/insa.sh.new" "${support:?}/uninstall.sh.new" "${support:?}/insa.sh" "${support:?}/uninstall.sh"
     # Phones paired with this Mac are always forgotten.
     rm -f "${support:?}/data/devices.json" "${support:?}/data/devices.json.tmp" "${support:?}/.DS_Store"

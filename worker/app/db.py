@@ -8,10 +8,10 @@ import time
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from app.schemas import Job, Segment
+from app.schemas import Job, Segment, Stats
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -76,8 +76,9 @@ ZWNJ = "\u200c"
 SEARCH_VERSION = 1
 
 
-def now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def now(ago: timedelta = timedelta()) -> str:
+    stamp = datetime.now(UTC) - ago
+    return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def fold(text: str | None) -> str:
@@ -221,6 +222,17 @@ class Database:
         ).fetchone()[0]
         page = self.rows(f"{where} {NEWEST} LIMIT ? OFFSET ?", (*args, limit, offset))
         return [to_job(row) for row in page], total
+
+    def stats(self) -> Stats:
+        row = self.conn.execute(
+            "SELECT count(*) FILTER (WHERE status = 'done') AS transcripts, "
+            "total(duration) FILTER (WHERE status = 'done') AS seconds, "
+            "count(*) FILTER (WHERE status = 'done' AND created_at >= ?) AS last_week, "
+            f"count(*) FILTER (WHERE {ACTIVE}) AS running "
+            "FROM jobs WHERE deleted_at IS NULL",
+            [now(timedelta(days=7))],
+        ).fetchone()
+        return Stats.model_validate(dict(row), by_name=True)
 
     def snapshot_jobs(self) -> list[Job]:
         rows = self.rows(

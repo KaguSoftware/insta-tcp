@@ -9,7 +9,7 @@
 ## Local only
 - Both servers bind to 127.0.0.1. Never bind to 0.0.0.0 and never add CORS headers.
 - One exception: the phone gateway (`scripts/gateway.mjs`, see CONTRACT.md). It is off by default, starts only when the user turns on phone access, binds to one private address, and answers nothing but the pairing page until a device is paired.
-- The only outside requests allowed are fetching Instagram posts and the one-time model downloads. No analytics, remote fonts or remote images.
+- The only outside requests allowed are fetching Instagram posts, the one-time model downloads, and the installed app's update checks and downloads from this repository's GitHub releases, which the user can switch off (see CONTRACT.md, Updates). No analytics, remote fonts or remote images.
 
 ## Interface
 - Everything visible is custom: icons, scrollbars, dropdowns, player, tooltips, dialogs, toasts, focus rings. No icon packages and no pre-styled component kits.

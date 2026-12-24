@@ -28,6 +28,8 @@ export type ErrorCode =
   | "not_found"
   | "not_ready"
   | "bad_request"
+  | "busy"
+  | "update_failed"
   | "forbidden"
   | "internal";
 
@@ -91,6 +93,27 @@ export interface CreateResult {
 export interface JobList {
   jobs: Job[];
   total: number;
+}
+
+/** Totals over the whole library, not only what this page has loaded. */
+export interface Stats {
+  transcripts: number;
+  seconds: number;
+  lastWeek: number;
+  running: number;
+}
+
+/** Updates (CONTRACT.md). Managed from the PC only: a phone gets 403. */
+export interface Update {
+  /** False in a development copy. */
+  supported: boolean;
+  auto: boolean;
+  version: string;
+  latest: string | null;
+  state: "idle" | "checking" | "downloading" | "ready" | "installing";
+  progress: number | null;
+  checkedAt: string | null;
+  error: ApiError | null;
 }
 
 export type ModelStates = Record<ModelName, ModelState>;

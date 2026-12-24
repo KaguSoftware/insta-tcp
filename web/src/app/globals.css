@@ -26,6 +26,7 @@
   --mascot-eye: #ffffff;
   --danger: #a8281e;
   --focus: #1f1f1d;
+  --on-picture: #f4f3ee; /* words over a cover, in both themes */
   --scrim: rgb(31 31 29 / 0.28);
   --glass: rgb(255 255 255 / 0.8);
   --lift: 0 1px 2px rgb(31 31 29 / 0.05), 0 12px 40px rgb(31 31 29 / 0.07);
@@ -84,6 +85,7 @@
   --color-danger: var(--danger);
   --color-focus: var(--focus);
   --color-scrim: var(--scrim);
+  --color-on-picture: var(--on-picture);
   --color-glass: var(--glass);
 
   --font-read: "insa-arabic", var(--font-read-ext), var(--font-read-latin), Georgia, serif;
@@ -158,6 +160,51 @@
     cursor: pointer;
     touch-action: manipulation;
   }
+}
+
+/* The foot of a cover, dark enough to read over any picture. */
+.picture-fade {
+  background: linear-gradient(to top, rgb(0 0 0 / 0.86), rgb(0 0 0 / 0.66) calc(100% - 3rem), transparent);
+}
+
+.picture-button {
+  background: rgb(0 0 0 / 0.55);
+  color: var(--on-picture);
+}
+
+.picture-button:is(:hover, [aria-expanded="true"]) {
+  background: rgb(0 0 0 / 0.78) !important;
+}
+
+/* The fade stays with reduced transparency: it is there to make the words easier to read. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .picture-button {
+    background: #000;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .picture-fade {
+    padding-top: 0.75rem;
+    background: #000;
+  }
+}
+
+.tile-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+li:has(a[data-row]:hover) > .tile-ring {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 35%, transparent);
+}
+
+li:has(a[data-row]:focus-visible) > .tile-ring {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--ground);
 }
 
 /* Live words settle like ink: only the newest ones, and only their opacity. */

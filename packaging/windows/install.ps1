@@ -1,5 +1,6 @@
 # Installs or updates insa-url for the current user. No admin rights.
-# The setup .exe unpacks this next to payload.zip and runs it.
+# The setup .exe unpacks this next to payload.zip and runs it. With -Update it was started
+# by the installed app: it asks nothing and opens the app again, whether it worked or not.
 #
 # The rule that keeps a broken download harmless: everything new is prepared beside the
 # old copy, and the new copy is only moved into place once it has been checked.
@@ -11,7 +12,9 @@ param(
     [string]$RegistryName = 'insa-url',
     [string]$StartMenu = [Environment]::GetFolderPath('Programs'),
     [string]$Python = '',     # testing: use this interpreter instead of downloading one
-    [string]$UvCache = ''     # testing: an existing uv download cache
+    [string]$UvCache = '',    # testing: an existing uv download cache
+    [switch]$Update,
+    [string]$WaitFor = ''     # with -Update: ids of the old app's processes, comma separated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,10 +45,44 @@ function New-Shortcut($path, $target, $arguments, $icon) {
     $shortcut.Save()
 }
 
+function Start-App {
+    # The page is already open in the browser.
+    $env:INSA_NO_BROWSER = '1'
+    $shortcut = Join-Path $StartMenu 'insa-url.lnk'
+    if (-not (Test-Path -LiteralPath $shortcut)) { $shortcut = Join-Path $InstallDir 'launch.cmd' }
+    Start-Process -FilePath $shortcut
+}
+
+# The old app has to be gone first. Above all the cmd.exe that runs launch.cmd, which
+# reads that file line by line while this replaces it.
+function Wait-ForExit($ids) {
+    $until = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $until -and (Get-Process -Id $ids -ErrorAction SilentlyContinue)) {
+        Update-Window
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 try {
     $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     $marker = Join-Path $InstallDir '.insa-url-install'
     if (-not $Quiet) { Open-Window 'insa-url setup' $PSScriptRoot }
+    # How this copy was installed, so that an update puts the same things in the same places.
+    $record = Join-Path $InstallDir 'install.json'
+    if ($Update) {
+        Say 'Waiting for insa-url to close...'
+        $ids = @($WaitFor -split ',' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+        if ($ids) { Wait-ForExit $ids }
+        if (Test-Path -LiteralPath $record) {
+            $was = Get-Content -Raw -Encoding UTF8 -LiteralPath $record | ConvertFrom-Json
+            $RegistryName = $was.registryName
+            $StartMenu = $was.startMenu
+            $Nvidia = $was.nvidia
+        } elseif ($InstallDir -ne (Join-Path $env:LOCALAPPDATA 'insa-url')) {
+            throw 'install.json is missing from the install folder.'
+        }
+    }
+    $choice = $Nvidia
     if ((Test-Path -LiteralPath $InstallDir) -and -not (Test-Path -LiteralPath $marker) -and
         (Get-ChildItem -LiteralPath $InstallDir -Force | Select-Object -First 1)) {
         throw "$InstallDir already contains other files. Nothing was changed."
@@ -58,7 +95,7 @@ try {
             $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
         })
     if ($running) {
-        if (-not $Quiet -and (Ask 'insa-url is running. Close it and update?' 'Close and update', 'Cancel') -eq 'Cancel') {
+        if (-not $Quiet -and -not $Update -and (Ask 'insa-url is running. Close it and update?' 'Close and update', 'Cancel') -eq 'Cancel') {
             Close-Window
             exit 1
         }
@@ -171,10 +208,17 @@ try {
         UninstallString = "`"$powershell`" $uninstallArguments"
     }
     foreach ($name in $values.Keys) { Set-ItemProperty -Path $key -Name $name -Value $values[$name] }
+    @{ registryName = $RegistryName; startMenu = $StartMenu; nvidia = $choice } | ConvertTo-Json |
+        Set-Content -LiteralPath $record -Encoding UTF8
     Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
     Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
 
     Say 'Installed. insa-url is in the Start menu. The speech model (1.5 GB) downloads with your first transcript.'
+    if ($Update) {
+        Close-Window
+        Start-App
+        exit 0
+    }
     if (-not $Quiet -and (Ask $script:status.Text 'Open insa-url', 'Close') -eq 'Open insa-url') {
         Start-Process -FilePath (Join-Path $StartMenu 'insa-url.lnk')
     }
@@ -183,6 +227,15 @@ try {
 } catch {
     $message = "Setup did not finish. $($_.Exception.Message)"
     Write-Host "  $message"
+    if ($Update) {
+        Close-Window
+        # The app reads this when it opens again and says why it is still the old version.
+        $data = Join-Path $InstallDir 'data'
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        Set-Content -LiteralPath (Join-Path $data 'update-result.txt') -Value $_.Exception.Message -Encoding UTF8
+        if (Test-Path -LiteralPath (Join-Path $InstallDir 'app\venv.txt')) { Start-App }
+        exit 1
+    }
     if ($script:form -and -not $script:closed) {
         $null = Ask "$message A version installed earlier still works." 'Close'
     }

@@ -82,7 +82,7 @@ export function listAddresses(interfaces = networkInterfaces(), platform = proce
 /**
  * Whether a request target may be passed to the app. Only plain paths: no absolute
  * form, nothing that could be read differently further down, and nothing under /api
- * unless it is written literally and is not phone management.
+ * unless it is written literally and is neither phone management nor updating.
  */
 export function allowedTarget(target) {
   if (!target.startsWith("/") || target.length > 4096) return false;
@@ -98,7 +98,7 @@ export function allowedTarget(target) {
   if (path.split("/").some((part) => part === "." || part === "..")) return false;
   const lower = path.toLowerCase();
   if (lower === "/api" || lower.startsWith("/api/")) {
-    return path === raw && /^\/api(\/[A-Za-z0-9_-]+)+$/.test(raw) && !/^\/api\/remote(\/|$)/i.test(raw);
+    return path === raw && /^\/api(\/[A-Za-z0-9_-]+)+$/.test(raw) && !/^\/api\/(remote|update)(\/|$)/i.test(raw);
   }
   // Next's own tooling (the dev server has routes that open files) and its image
   // fetcher, which requests local URLs by itself, are not for phones.

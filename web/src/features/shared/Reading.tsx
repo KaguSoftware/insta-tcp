@@ -37,8 +37,20 @@ function paint(theme: Theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#121211" : "#f7f7f5");
 }
 
+/** Repaints when the system changes its theme and that is the choice. Mounted once, by the shell. */
+export function useSystemTheme() {
+  useEffect(() => {
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const follow = () => {
+      if (read("theme") === "system") paint("system");
+    };
+    system.addEventListener("change", follow);
+    return () => system.removeEventListener("change", follow);
+  }, []);
+}
+
 /** Mounted only while open, so it reads what is saved each time. */
-function Panel({ times, onTimes }: { times?: boolean; onTimes?: (next: boolean) => void }) {
+export function Panel({ times, onTimes }: { times?: boolean; onTimes?: (next: boolean) => void }) {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = read("theme");
     return saved === "light" || saved === "system" ? saved : "dark";
@@ -84,7 +96,7 @@ function Panel({ times, onTimes }: { times?: boolean; onTimes?: (next: boolean) 
   );
 }
 
-/** The one settings menu: how large the words are, their times, and how dark the page is. */
+/** The Aa menu on a transcript: how large the words are, their times, and how dark the page is. */
 export function Reading({
   times,
   onTimes,
@@ -100,15 +112,6 @@ export function Reading({
   /** Where the Aa button does not fit: the control the panel opens from instead. */
   anchor?: ReactElement;
 }) {
-  useEffect(() => {
-    const system = matchMedia("(prefers-color-scheme: dark)");
-    const follow = () => {
-      if (read("theme") === "system") paint("system");
-    };
-    system.addEventListener("change", follow);
-    return () => system.removeEventListener("change", follow);
-  }, []);
-
   return (
     <Popover
       label="Text size and theme"

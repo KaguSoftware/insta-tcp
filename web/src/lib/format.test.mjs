@@ -1,7 +1,7 @@
 // node --test src/lib/format.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clock, dayGroup, instagramLinks, jobName, plainText, sentenceAt, splitLinks, spoken, toParagraphs, toSentences } from "./format.ts";
+import { clock, dayGroup, instagramLinks, jobName, plainText, sentenceAt, splitLinks, spoken, toParagraphs, toSentences, totals } from "./format.ts";
 
 const seg = (id, start, end, text, words = []) => ({ id, start, end, text, words });
 
@@ -80,4 +80,14 @@ test("Instagram links are found in any text", () => {
     "instagram.com/p/q_2",
   ]);
   assert.deepEqual(instagramLinks("https://notinstagram.com/reel/a and plain words"), []);
+});
+
+test("the dashboard's totals line", () => {
+  const line = (transcripts, seconds, lastWeek) => totals({ transcripts, seconds, lastWeek });
+  assert.equal(line(128, 24000, 9), "128 transcripts, 6 h 40 min transcribed, 9 in the last 7 days");
+  assert.equal(line(1, 2400, 1), "1 transcript, 40 min transcribed, 1 in the last 7 days");
+  assert.equal(line(2, 20, 0), "2 transcripts, under 1 min transcribed, none in the last 7 days");
+  assert.equal(line(3, 3600, 3), "3 transcripts, 1 h transcribed, 3 in the last 7 days");
+  assert.equal(line(4, 0, 4), "4 transcripts, 4 in the last 7 days");
+  assert.equal(line(0, 0, 0), "No transcripts yet");
 });

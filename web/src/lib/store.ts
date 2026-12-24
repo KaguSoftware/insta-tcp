@@ -1,5 +1,5 @@
 // What the server has told us, kept outside React. One event stream feeds it.
-import type { Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang } from "./types";
+import type { Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang, Update } from "./types";
 
 export interface Model {
   state: ModelState;
@@ -23,14 +23,16 @@ export interface State {
   notice: string | null;
   /** Files on their way to the worker. */
   adding: number;
-  /** Library search text, shared by the sidebar and the drawer. */
+  /** Search text, shared by the sidebar and the History page. */
   query: string;
-  /** The library drawer, below 1024px. */
+  /** The menu drawer, below 1024px. */
   drawer: boolean;
   /** Which of the app's own dialogs is open. */
   panel: "shortcuts" | "phone" | null;
   /** Whether phone access can be managed from here: only on the PC itself. */
   remote: "unknown" | "yes" | "no";
+  /** Null until known, and always on a phone. */
+  update: Update | null;
 }
 
 const unknown: Model = { state: "ready", progress: null };
@@ -49,6 +51,7 @@ export const initial: State = {
   drawer: false,
   panel: null,
   remote: "unknown",
+  update: null,
 };
 
 let state = initial;

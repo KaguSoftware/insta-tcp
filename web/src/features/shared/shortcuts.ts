@@ -32,10 +32,10 @@ export const SHORTCUTS = {
   language: { group: "On a transcript", label: "Original or English", keys: ["O"] },
   follow: { group: "On a transcript", label: "Follow along", keys: ["F"] },
   delete: { group: "On a transcript", label: "Delete, with undo", keys: ["Delete"] },
-  // The library moves focus itself; these are here to be listed.
-  rowUp: { group: "In the library", label: "Move up", keys: ["ArrowUp"], repeat: true },
-  rowDown: { group: "In the library", label: "Move down", keys: ["ArrowDown"], repeat: true },
-  rowOpen: { group: "In the library", label: "Open", keys: ["Enter"] },
+  // Lists move focus themselves; these are here to be listed.
+  rowUp: { group: "In a list of transcripts", label: "Move up", keys: ["ArrowUp"], repeat: true },
+  rowDown: { group: "In a list of transcripts", label: "Move down", keys: ["ArrowDown"], repeat: true },
+  rowOpen: { group: "In a list of transcripts", label: "Open", keys: ["Enter"] },
 } as const satisfies Record<string, { group: string; label: string; keys: readonly string[]; repeat?: boolean; everywhere?: boolean }>;
 
 type ShortcutName = keyof typeof SHORTCUTS;

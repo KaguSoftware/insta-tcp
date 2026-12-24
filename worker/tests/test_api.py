@@ -13,6 +13,15 @@ def test_health(client):
     assert body["model"] == {"transcribe": "ready", "translate": "ready"}
 
 
+def test_stats(client, api):
+    empty = {"transcripts": 0, "seconds": 0, "lastWeek": 0, "running": 0}
+    assert client.get("/api/stats").json() == empty
+    api.until(api.add())
+    assert client.get("/api/stats").json() == {
+        "transcripts": 1, "seconds": 3.0, "lastWeek": 1, "running": 0,
+    }  # fmt: skip
+
+
 def test_rejected_urls(client):
     body = client.post("/api/jobs", json={"urls": ["nope"]}).json()
     assert body["created"] == []

@@ -33,7 +33,7 @@ export function Keys() {
     router.push(going.current.to, { transitionTypes: [by < 0 ? "nav-prev" : "nav-next"] });
   };
 
-  useShortcut("search", goSearch);
+  useShortcut("search", () => goSearch(path, router.push));
   useShortcut("new", () => goNew(path, router.push));
   useShortcut("sidebar", toggleSidebar);
   useShortcut("previous", () => step(-1));

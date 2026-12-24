@@ -89,6 +89,8 @@ main() {
 
   sed "s/^VERSION=\"@VERSION@\"\$/VERSION=\"$version\"/" "$here/install.sh" >"$out/install.sh"
   grep -q "^VERSION=\"$version\"\$" "$out/install.sh" || fail "The version could not be written into install.sh."
+  # The app's own update checks install.sh against this before running it.
+  (cd "$out" && shasum -a 256 install.sh >install.sh.sha256)
   cp "$here/uninstall.sh" "$out/uninstall.sh"
 }
 

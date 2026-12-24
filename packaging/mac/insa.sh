@@ -26,11 +26,15 @@ start() {
     return 0
   fi
   rm -f "${state:?}/stopped"
-  local dir pid
+  # After an update the page is already open. The installer says so with a file, because
+  # opening the app passes nothing on; an old one is left over and ignored.
+  local dir pid browser="--open"
+  [ -z "$(find "$state/no-browser" -mmin -5 2>/dev/null)" ] || browser=""
+  rm -f "${state:?}/no-browser"
   dir="$support/versions/$(cat "$support/current")"
   : >"$log"
   INSA_HOME="$support" INSA_PYTHON="$dir/venv/bin/python" LANG="${LANG:-en_US.UTF-8}" \
-    nohup "$dir/runtime/node" "$dir/scripts/run.mjs" launch --open </dev/null >>"$log" 2>&1 &
+    nohup "$dir/runtime/node" "$dir/scripts/run.mjs" launch ${browser:+"$browser"} </dev/null >>"$log" 2>&1 &
   pid=$!
   printf '%s\n' "$pid" >"$state/pid"
   watch_app "${1:-}"
@@ -45,7 +49,10 @@ watch_app() {
 watch() {
   # Gives the runner a moment to replace the shell that is starting it.
   sleep 2
-  while running_pid >/dev/null; do
+  # Only the runner that is there now: an update starts another one, which is not ours to stop.
+  local runner
+  runner="$(running_pid)" || return 0
+  while [ "$(running_pid)" = "$runner" ]; do
     if ! kill -0 "$1" 2>/dev/null; then
       stop
       return 0

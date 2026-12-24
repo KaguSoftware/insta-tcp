@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from app import __version__
 from app.api.common import QueueDep
 from app.events import stream
-from app.schemas import Health, Models
+from app.schemas import Health, Models, Stats
 
 router = APIRouter(prefix="/api")
 
@@ -21,6 +21,11 @@ def health(queue: QueueDep) -> Health:
         yt_dlp_version=version("yt-dlp"),
         model=Models(**queue.model_states()),
     )
+
+
+@router.get("/stats")
+def stats(queue: QueueDep) -> Stats:
+    return queue.db.stats()
 
 
 @router.get("/events")
