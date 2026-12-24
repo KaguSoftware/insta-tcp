@@ -11,6 +11,8 @@ const MAC = `function run(paths) {
   for (const path of paths) urls.addObject($.NSURL.fileURLWithPath(path));
   board.clearContents;
   if (!board.writeObjects(urls)) throw new Error("macOS refused the files.");
+  // macOS collects the files after this call. A program that is gone by then leaves only some.
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(1));
 }`;
 
 /** The program that copies these files, its arguments and what to add to its environment. */
