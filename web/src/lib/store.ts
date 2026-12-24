@@ -60,11 +60,24 @@ const listeners = new Set<() => void>();
 export const getState = () => state;
 export const getServerState = () => initial;
 
+const observers = new Set<(next: State, before: State) => void>();
+
 export function set(next: Partial<State> | ((s: State) => State)) {
   const value = typeof next === "function" ? next(state) : { ...state, ...next };
   if (value === state) return;
+  const before = state;
   state = value;
+  // Ahead of the page, so what is drawn next is never drawn from something outdated.
+  for (const observer of observers) observer(state, before);
   for (const listener of listeners) listener();
+}
+
+/** Watches every change without opening the event stream. Returns an undo. */
+export function observe(observer: (next: State, before: State) => void) {
+  observers.add(observer);
+  return () => {
+    observers.delete(observer);
+  };
 }
 
 export function subscribe(listener: () => void) {
@@ -177,17 +190,44 @@ export function newestFirst(a: Job, b: Job): number {
   return b.createdAt.localeCompare(a.createdAt) || (a.itemIndex ?? 0) - (b.itemIndex ?? 0);
 }
 
+/** How long a first connection may take before it counts as trouble: the worker may still be starting. */
+const STARTING = 10_000;
+
+/** How long to wait before trying again: soon at first, then less and less often. */
+export function retryDelay(attempt: number, opened: boolean, since: number): number {
+  return Math.min(!opened && since < STARTING ? 1000 : 8000, 150 * 1.6 ** attempt);
+}
+
+/** Settles once the first snapshot is here, or after `limit` so a request can say what is wrong. */
+export function whenReady(limit = 15_000): Promise<void> {
+  if (state.ready || !source) return Promise.resolve();
+  return new Promise((done) => {
+    const finish = () => {
+      stop();
+      clearTimeout(timer);
+      done();
+    };
+    const stop = observe((next) => next.ready && finish());
+    const timer = setTimeout(finish, limit);
+  });
+}
+
 let source: EventSource | null = null;
 let attempts = 0;
 let lostTimer: ReturnType<typeof setTimeout> | undefined;
+let opened = false;
+let started: number | null = null;
 
 const EVENTS = ["snapshot", "job", "segment", "removed", "model"] as const;
 
 function connect() {
   if (source || typeof EventSource === "undefined") return;
   source = new EventSource("/api/events");
-  lostTimer ??= setTimeout(() => set({ lost: true }), 3000);
+  started ??= Date.now();
+  const lose = () => (lostTimer ??= setTimeout(() => set({ lost: true }), opened ? 3000 : STARTING));
+  lose();
   source.onopen = () => {
+    opened = true;
     attempts = 0;
     clearTimeout(lostTimer);
     lostTimer = undefined;
@@ -200,11 +240,11 @@ function connect() {
   }
   source.onerror = () => {
     source?.close();
-    lostTimer ??= setTimeout(() => set({ lost: true }), 3000);
+    lose();
     // Stays non-null while waiting, so subscribers do not open a second one.
     setTimeout(() => {
       source = null;
       connect();
-    }, Math.min(8000, 500 * 2 ** attempts++));
+    }, retryDelay(attempts++, opened, Date.now() - started!));
   };
 }

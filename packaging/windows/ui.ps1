@@ -24,6 +24,12 @@ function Open-Window($title, $folder) {
     $form.Text = $title
     $form.ClientSize = New-Object Drawing.Size(520, 300)
     $form.StartPosition = 'CenterScreen'
+    if ($env:INSA_TEST_BOUNDS) {
+        # Testing on a computer someone is using: the screen they are not looking at.
+        $x, $y = ($env:INSA_TEST_BOUNDS -split ',')[0..1]
+        $form.StartPosition = 'Manual'
+        $form.Location = New-Object Drawing.Point([int]$x, [int]$y)
+    }
     $form.FormBorderStyle = 'FixedSingle'
     $form.MaximizeBox = $false
     $form.BackColor = New-Colour '#141413'
@@ -44,7 +50,8 @@ function Open-Window($title, $folder) {
         $form.Controls.Add($box)
     }
     $script:status = New-Label 112 52 11 '#e8e5dc'
-    $script:detail = New-Label 172 38 9 '#8f8c83'
+    $script:detail = New-Label 168 44 9 '#8f8c83'
+    $script:count = New-Label 232 20 8.5 '#6f6c65'
     $script:track = New-Object Windows.Forms.Panel
     $script:track.SetBounds(32, 218, 456, 3)
     $script:track.BackColor = New-Colour '#2b2a27'
@@ -64,9 +71,40 @@ function Update-Window {
     [Windows.Forms.Application]::DoEvents()
 }
 
-function Say($text) {
-    Write-Host "  $text"
-    if ($script:form) { $script:status.Text = $text; $script:detail.Text = ''; Update-Window }
+function Say($text, $step = '') {
+    Write-Host "  $(if ($step) { "[$step] " })$text"
+    if ($script:form) {
+        $script:status.Text = $text
+        $script:detail.Text = ''
+        $script:count.Text = $step
+        Update-Window
+    }
+}
+
+# The sliding line, so that the window never looks frozen.
+$script:tick = 0
+function Step-Block {
+    if ($script:form) {
+        $script:tick++
+        $script:block.Left = (($script:tick * 6) % 552) - 96
+        Update-Window
+    }
+}
+
+# Until a program has finished, with the window alive.
+function Wait-Program($process) {
+    while (-not $process.HasExited) {
+        Step-Block
+        Start-Sleep -Milliseconds 30
+    }
+}
+
+# rd removes a link or junction itself and never follows it. A large folder takes a while.
+function Remove-Folder($path) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') `
+        -ArgumentList "/c rd /s /q `"$path`"" -NoNewWindow -PassThru
+    Wait-Program $process
 }
 
 # Shows buttons and waits. The last one is the safe choice: closing the window picks it.
@@ -74,6 +112,7 @@ function Ask($question, [string[]]$choices) {
     Say $question
     $script:answer = $null
     $script:track.Visible = $false
+    $script:count.Visible = $false
     $right = 488
     $buttons = foreach ($choice in $choices[($choices.Count - 1)..0]) {
         $button = New-Object Windows.Forms.Button
@@ -94,28 +133,35 @@ function Ask($question, [string[]]$choices) {
     foreach ($button in $buttons) { $script:form.Controls.Remove($button) }
     if ($script:closed) { return $choices[-1] }
     $script:track.Visible = $true
+    $script:count.Visible = $true
     $script:answer
 }
 
-# Runs a program without a console of its own, showing its latest line. Returns its exit code.
-function Invoke-Tool($program, [string[]]$arguments, $log) {
+# Runs a program without a console of its own, showing its latest line, or what -Detail
+# makes of that line. Returns its exit code.
+function Invoke-Tool($program, [string[]]$arguments, $log, [scriptblock]$Detail = $null) {
     if (-not $script:form) {
-        & $program @arguments | Out-Host
+        # Through the pipe, which also makes PowerShell wait for a windowed program. What
+        # such a program says to stderr is not a failure; its exit code tells.
+        $was = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $program @arguments 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log | Out-Host
+        $ErrorActionPreference = $was
         return $LASTEXITCODE
     }
     $quoted = $arguments | ForEach-Object { if ($_ -match '[\s,;]') { '"' + $_ + '"' } else { $_ } }
     $process = Start-Process -FilePath $program -ArgumentList $quoted -NoNewWindow -PassThru `
         -RedirectStandardOutput "$log.out" -RedirectStandardError $log
     $null = $process.Handle   # without this, ExitCode stays empty
-    $step = 0
+    $looked = [Diagnostics.Stopwatch]::StartNew()
     while (-not $process.HasExited) {
-        $step++
-        $script:block.Left = (($step * 6) % 552) - 96
-        if ($step % 10 -eq 0) {
-            $line = Get-Content -LiteralPath $log -Tail 1 -ErrorAction SilentlyContinue
-            if ($line) { $script:detail.Text = "$line".Trim() }
+        if ($looked.ElapsedMilliseconds -ge 500) {
+            $looked.Restart()
+            $line = "$(Get-Content -LiteralPath $log -Tail 1 -ErrorAction SilentlyContinue)".Trim()
+            if ($Detail) { $script:detail.Text = & $Detail $line }
+            elseif ($line) { $script:detail.Text = $line }
         }
-        Update-Window
+        Step-Block
         if ($script:closed) {
             & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $process.Id /T /F | Out-Null
             throw 'Setup was closed.'

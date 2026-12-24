@@ -26,7 +26,7 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
       <D.Portal>
         <D.Overlay className="ui-fade fixed inset-0 z-[55] bg-scrim" />
         {/* The grid centres the panel, leaving transform free for the pop. */}
-        <div className="pointer-events-none fixed inset-0 z-[55] grid place-items-center p-4">
+        <div className="pointer-events-none fixed inset-0 top-[var(--titlebar,0px)] z-[55] grid place-items-center p-4">
           <D.Content
             {...(description ? {} : { "aria-describedby": undefined })}
             data-ui-surface
@@ -43,7 +43,7 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
               focus.onOpenAutoFocus(e);
             }}
             className={cn(
-              "ui-pop pointer-events-auto flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-sheet bg-surface text-text shadow-lift outline-none focus-visible:outline-none",
+              "ui-pop pointer-events-auto flex max-h-[calc(100dvh-var(--titlebar,0px)-2rem)] w-full max-w-md flex-col rounded-sheet bg-surface text-text shadow-lift outline-none focus-visible:outline-none",
               className,
             )}
           >

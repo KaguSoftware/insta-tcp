@@ -105,7 +105,8 @@ function Scrollbar({
       onPointerCancel={end}
       className={cn(
         "group/bar z-50 w-3.5 touch-none select-none",
-        page ? "fixed inset-y-1 right-0.5" : "absolute inset-y-1 right-0.5",
+        // The page's own starts under the desktop window's strip.
+        page ? "fixed top-[calc(var(--titlebar,0px)+0.25rem)] right-0.5 bottom-1" : "absolute inset-y-1 right-0.5",
       )}
     >
       <div

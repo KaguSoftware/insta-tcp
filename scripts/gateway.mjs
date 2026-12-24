@@ -125,14 +125,14 @@ const title=document.querySelector("h1"),text=document.querySelector("p");
 const say=(a,b)=>{title.textContent=a;text.textContent=b};
 const code=location.hash.slice(1);
 history.replaceState(null,"",location.pathname);
-if(!code)return say("Pair this phone","On your PC, open insa-url, choose Use on your phone, and scan the code.");
+if(!code)return say("Pair this phone","Open insa-url on your computer, choose Use on your phone, and scan the code.");
 say("Pairing","One moment.");
 try{
 const answer=await fetch("/pair",{method:"POST",headers:{"content-type":"application/json","x-insa":"1"},body:JSON.stringify({code})});
 if(answer.ok)return location.replace("/");
 if(answer.status===429)return say("Too many tries","Wait a minute, then scan a new code.");
-say("That code no longer works","Codes work once and last five minutes. Make a new one on your PC.");
-}catch{say("Your PC did not answer","Check that both are on the same network, then scan again.")}
+say("That code no longer works","Codes work once and last five minutes. Make a new one in insa-url on your computer.");
+}catch{say("Your computer did not answer","Check that insa-url is open and both are on the same network, then scan again.")}
 })();
 `;
 
@@ -171,7 +171,7 @@ function refuse(res, status, code, message, hint) {
 }
 
 const forbidden = (res, status = 403) =>
-  refuse(res, status, "forbidden", "This request was blocked.", "Pair this phone again from your PC.");
+  refuse(res, status, "forbidden", "This request was blocked.", "Pair this phone again from your computer.");
 
 /** A plain word for the device; the User-Agent itself is never stored or shown. */
 function deviceName(agent = "") {
@@ -197,6 +197,7 @@ export function createGateway({
   staleMs = STALE_MS,
   pollMs = 3000,
   now = Date.now,
+  appKey = process.env.INSA_APP_KEY ?? "", // the desktop app's, which the web server asks for
 }) {
   const state = load();
   let server = null;
@@ -401,6 +402,8 @@ export function createGateway({
     }
     if (req.headers.origin !== undefined) headers.origin = `http://${local}`;
     headers["x-insa-via"] = "phone";
+    // A phone's own value was never copied over; this one is ours to give.
+    if (appKey) headers["x-insa-key"] = appKey;
     if (!read) {
       if (chunked) headers["transfer-encoding"] = "chunked";
       else headers["content-length"] = length ?? "0";
@@ -414,6 +417,8 @@ export function createGateway({
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (!DROPPED_RESPONSE_HEADERS.test(name)) out[name] = value;
       }
+      // A phone must keep nothing it may use without asking: it can be unpaired.
+      if (/\bimmutable\b/i.test(out["cache-control"] ?? "")) out["cache-control"] = "private, no-cache";
       res.writeHead(incoming.statusCode, out);
       res.flushHeaders();
       incoming.on("error", () => res.destroy());
@@ -421,7 +426,7 @@ export function createGateway({
     });
     upstream.on("error", () => {
       if (res.headersSent) return res.destroy();
-      refuse(res, 503, "internal", "The app on your PC did not answer.", "Check that insa-url is still running.");
+      refuse(res, 503, "internal", "insa-url on your computer did not answer.", "Check that it is still open.");
     });
     res.on("close", () => upstream.destroy());
     if (read) upstream.end();
@@ -531,8 +536,8 @@ export function createGateway({
     if (!available.some((a) => a.address === state.address)) {
       await unlisten();
       error = state.address
-        ? { code: "network", message: "This PC no longer has that address.", hint: "Reconnect to that network, or pick another address." }
-        : { code: "network", message: "This PC is not on a home network.", hint: "Connect to Wi-Fi or Tailscale." };
+        ? { code: "network", message: "This computer no longer has that address.", hint: "Reconnect to that network, or pick another address." }
+        : { code: "network", message: "This computer is not on a home network.", hint: "Connect to Wi-Fi or Tailscale." };
       return;
     }
     // And only on the network it was turned on for.

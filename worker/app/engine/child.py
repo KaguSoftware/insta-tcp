@@ -58,6 +58,9 @@ def main() -> None:
                 gc.collect()
                 model = WhisperModel(key[0], device=key[1], compute_type=key[2])
                 loaded = key
+            if request.get("load"):  # only asked to be ready
+                send(type="done")
+                continue
             _transcribe(model, request, send)
         except Exception:  # noqa: BLE001 - reported to the parent, which retries
             send(type="error", detail=traceback.format_exc())

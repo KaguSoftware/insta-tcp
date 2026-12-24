@@ -46,6 +46,30 @@ def close_on_signal(hub: Hub):
     return undo
 
 
+def follow_parent() -> None:
+    """Stop when standard input closes: whatever started the worker is gone."""
+    # Programs the worker starts inherit standard input. On Windows one that touches a
+    # pipe somebody is blocked reading hangs, so they get an empty one instead.
+    pipe = os.dup(0)
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
+
+    def wait() -> None:
+        try:
+            while os.read(pipe, 4096):
+                pass
+        except OSError:
+            pass
+        signal.raise_signal(signal.SIGINT)
+        # Uvicorn waits for open responses, but never for longer than this.
+        timer = threading.Timer(8.0, os._exit, (1,))
+        timer.daemon = True
+        timer.start()
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def warm_up() -> None:
     """Load yt-dlp early: it takes seconds, and the first link would have to wait for it."""
     from app import download  # noqa: F401
@@ -72,8 +96,13 @@ def create_app(
         )
         app.state.queue.start(run_queue)
         if engine is None:
-            threading.Thread(target=warm_up, daemon=True).start()
+            # Not at once: importing it would slow down the first page.
+            head_start = threading.Timer(1.5, warm_up)
+            head_start.daemon = True
+            head_start.start()
         undo = close_on_signal(app.state.hub)
+        if os.environ.get("INSA_LIFELINE") == "1" and engine is None:
+            follow_parent()
         try:
             yield
         finally:

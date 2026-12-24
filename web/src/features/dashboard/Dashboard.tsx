@@ -25,6 +25,8 @@ let lastStats: Stats | null = null;
 /** The server's totals, asked for again whenever the set of finished jobs changes. */
 function useStats(ready: boolean, done: string) {
   const [stats, setStats] = useState(() => lastStats);
+  // Asked again after a lost connection, in case the first try fell into it.
+  const lost = useStore((s) => s.lost);
   useEffect(() => {
     if (!ready) return;
     const abort = new AbortController();
@@ -41,7 +43,7 @@ function useStats(ready: boolean, done: string) {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [ready, done]);
+  }, [ready, done, lost]);
   return stats;
 }
 

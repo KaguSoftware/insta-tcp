@@ -38,9 +38,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     deleted_at REAL,
     audio_file TEXT,
     thumbnail_file TEXT,
-    slides INTEGER
+    slides INTEGER,
+    media_key TEXT NOT NULL DEFAULT '0',
+    search_row INTEGER
 );
-CREATE INDEX IF NOT EXISTS jobs_newest ON jobs (created_at DESC);
 CREATE TABLE IF NOT EXISTS segments (
     job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
     lang TEXT NOT NULL,
@@ -51,17 +52,39 @@ CREATE TABLE IF NOT EXISTS segments (
     words TEXT NOT NULL,
     PRIMARY KEY (job_id, lang, idx)
 );
+"""
+
+# The prefix indexes keep a search of one or two letters from walking the whole vocabulary.
+SEARCH_TABLE = """
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (
     job_id UNINDEXED, title, author, caption, text,
-    tokenize = 'unicode61 remove_diacritics 2'
-);
+    tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2'
+)
 """
 
 ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running'))"
 NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
 
+# Made after the columns, which an older database may still lack.
+INDEXES = f"""
+DROP INDEX IF EXISTS jobs_newest;
+CREATE INDEX IF NOT EXISTS jobs_url ON jobs (url);
+CREATE INDEX IF NOT EXISTS jobs_live ON jobs (created_at DESC, item_index)
+    WHERE deleted_at IS NULL;
+-- Holds everything stats() reads. deleted_at is last, or SQLite picks this for every list.
+CREATE INDEX IF NOT EXISTS jobs_totals
+    ON jobs (status, translation, created_at, duration, deleted_at) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_active ON jobs (queued_at) WHERE {ACTIVE};
+CREATE INDEX IF NOT EXISTS jobs_deleted ON jobs (deleted_at) WHERE deleted_at IS NOT NULL;
+"""
+
 # Columns that databases made by an older version do not have yet.
-ADDED_COLUMNS = {"slides": "INTEGER"}
+# Old rows share one media key: their files have not been written since.
+ADDED_COLUMNS = {
+    "slides": "INTEGER",
+    "media_key": "TEXT NOT NULL DEFAULT '0'",
+    "search_row": "INTEGER",  # where the job is in the search table
+}
 
 # Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
 # from i. Folding both sides lets "kirmizi" find "kırmızı" and "istanbul" find "İstanbul".
@@ -72,8 +95,8 @@ _LETTERS = str.maketrans(
     | dict.fromkeys(map(chr, range(0x064B, 0x0660)))
 )
 ZWNJ = "\u200c"
-# Bump when the indexed form of text changes; open() then rebuilds the index.
-SEARCH_VERSION = 1
+# Bump when the search table or its text changes; open() then rebuilds it.
+SEARCH_VERSION = 2
 
 
 def now(ago: timedelta = timedelta()) -> str:
@@ -129,11 +152,19 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn.executescript(SCHEMA)
         self._add_missing_columns()
+        self.conn.executescript(INDEXES)
+        self.conn.execute(SEARCH_TABLE)
         if self.conn.execute("PRAGMA user_version").fetchone()[0] != SEARCH_VERSION:
-            with self.tx() as conn:
-                for row in conn.execute("SELECT id FROM jobs").fetchall():
-                    self.reindex(row["id"])
-                conn.execute(f"PRAGMA user_version = {SEARCH_VERSION}")
+            self._rebuild_search()
+
+    def _rebuild_search(self) -> None:
+        with self.tx() as conn:
+            conn.execute("DROP TABLE search")
+            conn.execute(SEARCH_TABLE)
+            conn.execute("UPDATE jobs SET search_row = NULL")
+            for row in conn.execute("SELECT id FROM jobs").fetchall():
+                self.reindex(row["id"])
+            conn.execute(f"PRAGMA user_version = {SEARCH_VERSION}")
 
     def _add_missing_columns(self) -> None:
         with self.tx() as conn:
@@ -206,8 +237,22 @@ class Database:
     def row(self, job_id: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM jobs WHERE id = ?", [job_id]).fetchone()
 
-    def rows(self, where: str, args: tuple = ()) -> list[sqlite3.Row]:
-        return self.conn.execute(f"SELECT * FROM jobs WHERE {where}", args).fetchall()
+    def rows(self, where: str, args: tuple = (), index: str = "") -> list[sqlite3.Row]:
+        table = f"jobs INDEXED BY {index}" if index else "jobs"
+        return self.conn.execute(
+            f"SELECT * FROM {table} WHERE {where}", args
+        ).fetchall()
+
+    def find_post(self, urls: list[str]) -> Job | None:
+        """The newest job for any of these addresses that is done or on its way."""
+        marks = ", ".join("?" * len(urls))
+        # The + keeps SQLite on the url index instead of walking every job by date.
+        rows = self.rows(
+            f"url IN ({marks}) AND deleted_at IS NULL AND status NOT IN ('error', 'cancelled') "
+            "ORDER BY +created_at DESC, item_index ASC, rowid DESC LIMIT 1",
+            tuple(urls),
+        )
+        return to_job(rows[0]) if rows else None
 
     def list_jobs(self, q: str, limit: int, offset: int) -> tuple[list[Job], int]:
         where, args = "deleted_at IS NULL", []
@@ -215,7 +260,11 @@ class Database:
             query = match_query(q)
             if query is None:
                 return [], 0
-            where += " AND id IN (SELECT job_id FROM search WHERE search MATCH ?)"
+            # By row number: reading job_id would load each match's whole text. The + makes
+            # SQLite walk the jobs newest first and stop at a full page.
+            where += (
+                " AND +search_row IN (SELECT rowid FROM search WHERE search MATCH ?)"
+            )
             args.append(query)
         total = self.conn.execute(
             f"SELECT count(*) FROM jobs WHERE {where}", args
@@ -229,15 +278,17 @@ class Database:
             "total(duration) FILTER (WHERE status = 'done') AS seconds, "
             "count(*) FILTER (WHERE status = 'done' AND created_at >= ?) AS last_week, "
             f"count(*) FILTER (WHERE {ACTIVE}) AS running "
-            "FROM jobs WHERE deleted_at IS NULL",
+            "FROM jobs INDEXED BY jobs_totals WHERE deleted_at IS NULL",
             [now(timedelta(days=7))],
         ).fetchone()
         return Stats.model_validate(dict(row), by_name=True)
 
     def snapshot_jobs(self) -> list[Job]:
+        # Two indexed lookups; written as one OR, SQLite would walk every job.
         rows = self.rows(
-            f"deleted_at IS NULL AND ({ACTIVE} OR id IN "
-            f"(SELECT id FROM jobs WHERE deleted_at IS NULL {NEWEST} LIMIT 50)) {NEWEST}"
+            f"id IN (SELECT id FROM jobs WHERE deleted_at IS NULL AND {ACTIVE} UNION ALL "
+            f"SELECT id FROM (SELECT id FROM jobs WHERE deleted_at IS NULL {NEWEST} LIMIT 50)) "
+            f"{NEWEST}"
         )
         return [to_job(row) for row in rows]
 
@@ -279,19 +330,25 @@ class Database:
 
     def reindex(self, job_id: str) -> None:
         with self.tx() as conn:
-            conn.execute("DELETE FROM search WHERE job_id = ?", [job_id])
             job = self.row(job_id)
             if job is None:
                 return
+            conn.execute(
+                "DELETE FROM search WHERE rowid = ? AND job_id = ?",
+                [job["search_row"], job_id],
+            )
             lines = conn.execute(
                 "SELECT text FROM segments WHERE job_id = ? ORDER BY lang DESC, idx",
                 [job_id],
             )
-            conn.execute(
+            added = conn.execute(
                 "INSERT INTO search VALUES (?, ?, ?, ?, ?)",
                 [job_id, index_text(job["title"]), index_text(job["author"]), index_text(job["caption"]),
                  index_text("\n".join(line["text"] for line in lines))],
             )  # fmt: skip
+            conn.execute(
+                "UPDATE jobs SET search_row = ? WHERE id = ?", [added.lastrowid, job_id]
+            )
 
     def expired(self, older_than: float) -> list[str]:
         limit = time.time() - older_than
@@ -303,6 +360,10 @@ class Database:
     def erase(self, job_id: str) -> None:
         with self.tx() as conn:
             conn.execute(
+                "DELETE FROM search WHERE rowid = "
+                "(SELECT search_row FROM jobs WHERE id = ? AND deleted_at IS NOT NULL)",
+                [job_id],
+            )
+            conn.execute(
                 "DELETE FROM jobs WHERE id = ? AND deleted_at IS NOT NULL", [job_id]
             )
-            self.reindex(job_id)

@@ -25,20 +25,35 @@ log = logging.getLogger("insa.queue")
 MAX_ATTEMPTS = 3
 PROGRESS_INTERVAL = 0.2
 JOB_ID = re.compile(r"[0-9a-f]{32}")
+POST = re.compile(r"(https://www\.instagram\.com/)(?:p|reel|tv)(/[\w-]+/?)")
 
 
 class Engine:
     """The media modules, imported on first use so tests can swap this whole object."""
 
     def normalise_url(self, raw: str) -> str:
+        # Not through app.download, which would make a first link wait for yt-dlp.
+        from app.engine import links
+
+        return links.normalise_url(raw)
+
+    def fetch(self, url, dest, on_progress, cancelled, on_sound=None):
         from app import download
 
-        return download.normalise_url(raw)
+        return download.fetch(url, dest, on_progress, cancelled, on_sound)
 
-    def fetch(self, url, dest, on_progress, cancelled):
-        from app import download
+    def preload(self, cancelled) -> None:
+        """Start loading the speech model, without waiting for it."""
 
-        return download.fetch(url, dest, on_progress, cancelled)
+        def load() -> None:
+            try:
+                from app import transcribe
+
+                transcribe.preload(cancelled)
+            except Exception:  # only a head start is lost
+                log.warning("could not load the speech model early", exc_info=True)
+
+        threading.Thread(target=load, name="insa-preload", daemon=True).start()
 
     def probe_upload(self, path, original_name):
         from app import download
@@ -101,6 +116,14 @@ def slide_name(number: int) -> str:
 def fetched(row) -> bool:
     """Whether the job's media has been recorded, so it need not be fetched again."""
     return bool(row["audio_file"] or row["slides"])
+
+
+def same_post(url: str) -> list[str]:
+    """Every address the same post has: /p/, /reel/ and /tv/ all lead to it."""
+    match = POST.fullmatch(url)
+    if not match:
+        return [url]
+    return [f"{match[1]}{kind}{match[2]}" for kind in ("p", "reel", "tv")]
 
 
 def missing() -> AppError:
@@ -248,6 +271,8 @@ class Queue:
             "duration": item.duration,
             "audio_file": self._adopt(job_id, item.audio_path),
             "thumbnail_file": self._adopt(job_id, item.thumbnail_path),
+            # Pictures are addressed by this, so a new one is never taken for the old.
+            "media_key": uuid.uuid4().hex[:16],
         }
 
     # Reads and publishing
@@ -284,13 +309,17 @@ class Queue:
 
     # Actions
 
-    def add_url(self, url: str) -> Job:
+    def add_url(self, url: str, again: bool = False) -> tuple[Job, bool]:
+        """A job for the link, and whether the library already had it."""
         with self.lock:
+            # Looked up and added under one lock, so two requests cannot both add it.
+            if not again and (found := self.db.find_post(same_post(url))):
+                return found, True
             job_id = uuid.uuid4().hex
             self.db.insert(id=job_id, kind="instagram", url=url, status="queued")
             job = self.publish(job_id)
         self._wake.set()
-        return job
+        return job, False
 
     def add_upload(self, job_id: str, item, name: str) -> Job:
         with self.lock:
@@ -429,9 +458,11 @@ class Queue:
 
     def _claim(self) -> Token | None:
         with self.lock:
+            # Asked every second while idle, so it reads only the jobs that are waiting.
             rows = self.db.rows(
-                "deleted_at IS NULL AND (status = 'queued' OR "
-                "(status = 'done' AND translation = 'queued')) ORDER BY queued_at, rowid LIMIT 1"
+                f"deleted_at IS NULL AND {ACTIVE} AND (status = 'queued' OR "
+                "(status = 'done' AND translation = 'queued')) ORDER BY queued_at, rowid LIMIT 1",
+                index="jobs_active",
             )
             if not rows:
                 return None
@@ -535,6 +566,7 @@ class Queue:
             folder,
             self._progress(token, "progress"),
             lambda: self._cancelled(token),
+            on_sound=lambda: self._preload(token),
         )
         if not items:
             raise AppError(
@@ -603,6 +635,15 @@ class Queue:
         for path in (Path(p).resolve() for p in copied):
             if path.parent == folder and path not in keep:
                 path.unlink(missing_ok=True)
+
+    def _preload(self, token: Token) -> None:
+        """The post has sound: load the model while it is still downloading."""
+        # A model that is not on disk yet is fetched in turn, with its progress shown.
+        if (
+            not self._cancelled(token)
+            and self.engine.model_state("transcribe") == "ready"
+        ):
+            self.engine.preload(lambda: self._cancelled(token))
 
     def _ensure_model(self, token: Token, name: str) -> None:
         if self.engine.model_state(name) == "ready":

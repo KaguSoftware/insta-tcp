@@ -3,6 +3,7 @@
 import { createContext, useContext, type ReactElement, type ReactNode } from "react";
 import { Tooltip as T } from "radix-ui";
 import { cn } from "./cn";
+import { clearOfTitlebar } from "./titlebar";
 
 const HasProvider = createContext(false);
 
@@ -42,7 +43,7 @@ export function Tooltip({ content, shortcut, children, side = "top", className }
         <T.Content
           side={side}
           sideOffset={6}
-          collisionPadding={8}
+          collisionPadding={clearOfTitlebar(8)}
           className={cn(
             "ui-pop z-[70] flex items-center gap-2 rounded-chip bg-action px-2.5 py-1 text-xs text-on-action dark:bg-fill dark:text-text [--ui-origin:var(--radix-tooltip-content-transform-origin)]",
             className,

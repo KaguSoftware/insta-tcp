@@ -15,9 +15,41 @@ $system = Join-Path $env:SystemRoot 'System32'
 . (Join-Path $PSScriptRoot 'ui.ps1')
 
 function Remove-Tree($path) {
-    # rd removes a link or junction itself and never follows it.
-    if (Test-Path -LiteralPath $path) { & "$system\cmd.exe" /c rd /s /q "$path" }
+    Remove-Folder $path
     if (Test-Path -LiteralPath $path) { Write-Host "  Could not remove $path completely." }
+}
+
+# What the app may have told Windows about itself. Only what points into this folder goes.
+function Remove-Registrations($prefix) {
+    $inside = { param($command) "$command".Trim('"').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+    # Opening at login, and whether Task Manager has switched that off. A copy installed to
+    # a Start menu of its own, as a test does, calls itself "(development)".
+    $current = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+    foreach ($name in 'insa-url', 'insa-url (development)', 'com.kagusoftware.insa-url', 'electron.app.insa-url') {
+        $command = (Get-ItemProperty -Path "$current\Run" -ErrorAction SilentlyContinue).$name
+        if ($command -and (& $inside $command)) {
+            Remove-ItemProperty -Path "$current\Run" -Name $name
+            Remove-ItemProperty -Path "$current\Explorer\StartupApproved\Run" -Name $name -ErrorAction SilentlyContinue
+        }
+    }
+    # Notifications: Electron records the app's id, its icon and the program a click starts.
+    foreach ($id in 'com.kagusoftware.insa-url', 'com.kagusoftware.insa-url.development') {
+        # The id belongs to every installed copy, so a test copy must not take the real one's.
+        $real = $id -eq 'com.kagusoftware.insa-url' -and $RegistryName -eq 'insa-url'
+        $setting = "$current\Notifications\Settings\$id"   # the person's switch for them
+        if ($real) { Remove-Item -Path $setting -Recurse -Force -ErrorAction SilentlyContinue }
+        $notify = "HKCU:\Software\Classes\AppUserModelId\$id"
+        if (-not (Test-Path $notify)) { continue }
+        $entry = Get-ItemProperty -Path $notify
+        $activator = "$($entry.CustomActivator)"
+        $server = if ($activator) { "HKCU:\Software\Classes\CLSID\$activator\LocalServer32" }
+        $command = if ($server -and (Test-Path $server)) { (Get-ItemProperty -Path $server).'(default)' }
+        $ours = (& $inside $command) -or (& $inside $entry.IconUri)
+        if (-not ($ours -or $real)) { continue }
+        if ($command -and (& $inside $command)) { Remove-Item -Path "HKCU:\Software\Classes\CLSID\$activator" -Recurse -Force }
+        Remove-Item -Path $notify -Recurse -Force
+        Remove-Item -Path $setting -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 try {
@@ -47,7 +79,9 @@ try {
     } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 1
 
-    foreach ($name in 'app', 'app.new', 'app.old', 'runtime', 'models', 'updates') {
+    Remove-Registrations $prefix
+    # shell\ is the window's own settings, browser profile and log.
+    foreach ($name in 'app', 'app.new', 'app.old', 'runtime', 'models', 'updates', 'shell') {
         Remove-Tree (Join-Path $InstallDir $name)
     }
     # Phones that were paired must not stay trusted by a later install.
@@ -62,7 +96,7 @@ try {
     $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$RegistryName"
     if (Test-Path $key) { Remove-Item -Path $key -Force }
 
-    foreach ($name in 'launch.cmd', 'uninstall.ps1', 'ui.ps1', 'install.json', 'setup.log', 'setup.log.out') {
+    foreach ($name in 'launch.cmd', 'uninstall.ps1', 'ui.ps1', 'install.json', 'setup.log', 'setup.log.out', 'payload.tar') {
         $file = Join-Path $InstallDir $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }

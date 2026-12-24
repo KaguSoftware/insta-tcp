@@ -213,3 +213,13 @@ def test_cancel_stops_a_model_download(api, engine):
     api.client.post(f"/api/jobs/{job_id}/cancel")
     wait_for(lambda: api.client.app.state.queue.running is None)
     assert api.job(job_id)["status"] == "cancelled"
+
+
+def test_the_model_is_loaded_early_only_when_it_can_help(api, engine):
+    api.until(api.add("a"))
+    assert len(engine.preloads) == 1
+    engine.silent = True
+    api.until(api.add("b"))
+    engine.silent, engine.models["transcribe"] = False, "missing"
+    api.until(api.add("c"))
+    assert len(engine.preloads) == 1

@@ -1,10 +1,10 @@
 // Installs, builds, checks and runs both halves of the app. No dependencies.
-//   node scripts/run.mjs <dev|start|launch|install|build|check> [--open]
+//   node scripts/run.mjs <dev|start|launch|desktop|install|build|check> [--open]
+// `app` is the mode the desktop app uses; it starts it itself.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readdirSync, statSync, watch } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { get } from "node:http";
-import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import {
   venvPython,
   windowTitle,
 } from "./platform.mjs";
+import { appParts, busy, startApp } from "./app.mjs";
 import { createControlServer } from "./gateway.mjs";
 import { createUpdater } from "./update.mjs";
 
@@ -30,6 +31,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const web = join(root, "web");
 const worker = join(root, "worker");
 const next = join(web, "node_modules", "next", "dist", "bin", "next");
+const desktop = join(root, "desktop");
+const electron = join(desktop, "node_modules", "electron");
 
 // The packaged app brings its own Python with the worker's packages installed, and a
 // web folder that is already built. Then nothing is installed, synced or built here,
@@ -55,9 +58,16 @@ function pnpm(title, args, cwd) {
   step(title, direct ? "pnpm" : "corepack", direct ? args : ["pnpm", ...args], cwd);
 }
 
+function installDesktop() {
+  pnpm("Installing the desktop app", ["install", "--frozen-lockfile"], desktop);
+  // Electron fetches its program in a step of its own, checked against the package's checksums.
+  if (!existsSync(join(electron, "path.txt"))) step("Fetching Electron", process.execPath, ["install.js"], electron);
+}
+
 const install = () => {
   pnpm("Installing the web app", ["install", "--frozen-lockfile"], web);
   step("Installing the worker", "uv", ["sync", "--frozen"], worker);
+  installDesktop();
 };
 
 const build = () => step("Building the web app", process.execPath, [next, "build"], web);
@@ -71,6 +81,8 @@ function check() {
   pnpm("Tests (web)", ["run", "test"], web);
   const tests = readdirSync(join(root, "scripts")).filter((name) => name.endsWith(".test.mjs"));
   step("Tests (scripts)", process.execPath, ["--test", ...tests], join(root, "scripts"));
+  const shell = readdirSync(join(desktop, "test")).filter((name) => name.endsWith(".test.mjs"));
+  step("Tests (desktop)", process.execPath, ["--test", ...shell], join(desktop, "test"));
   console.log("\nEverything passed.");
 }
 
@@ -96,32 +108,6 @@ function prepare() {
 
 function port(name, fallback) {
   return Number(process.env[name]) || fallback;
-}
-
-function listening(host, number) {
-  return new Promise((done) => {
-    const socket = connect({ host, port: number });
-    const finish = (answer) => {
-      socket.destroy();
-      done(answer);
-    };
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-    socket.setTimeout(1000, () => finish(false));
-  });
-}
-
-/**
- * True when the port is taken. ::1 counts too: a browser opening localhost may try it
- * first, and would land on whatever else is there.
- */
-async function busy(number) {
-  if ((await listening("127.0.0.1", number)) || (await listening("::1", number))) return true;
-  return new Promise((done) => {
-    const server = createServer();
-    server.once("error", () => done(true));
-    server.listen(number, "127.0.0.1", () => server.close(() => done(false)));
-  });
 }
 
 async function requireFree(number) {
@@ -320,6 +306,40 @@ async function serve(mode, open) {
   }
 }
 
+/** The desktop app against this checkout, installed and built first if needed. */
+function runDesktop(args) {
+  prepare();
+  if (!bundledPython) step("Checking the worker", "uv", ["sync", "--frozen"], worker);
+  if (!existsSync(join(electron, "path.txt"))) installDesktop();
+  const program = join(electron, "dist", readFileSync(join(electron, "path.txt"), "utf8").trim());
+  const clean = { ...env };
+  delete clean.ELECTRON_RUN_AS_NODE;
+  const child = spawn(program, [desktop, ...args], { cwd: root, env: clean, stdio: "inherit" });
+  for (const signal of stopSignals()) process.on(signal, () => child.kill());
+  child.on("exit", (code) => (process.exitCode = code ?? 1));
+}
+
+/** Started by the desktop app, which hears about everything over Node's IPC channel. */
+function runApp() {
+  if (!process.send) throw new Failure("The app mode is started by the desktop app. Run: node scripts/run.mjs desktop");
+  const ports = { webPort: Number(process.env.INSA_APP_PORT), workerPort: Number(process.env.INSA_WORKER_PORT) };
+  const app = startApp({
+    root,
+    env: process.env,
+    parts: appParts(root, process.env, ports),
+    send: (message) => process.connected && process.send(message, () => {}),
+  });
+  process.on("message", (message) => message?.type === "stop" && app.stop(0));
+  // The shell is gone, however it went.
+  process.on("disconnect", () => app.stop(0));
+  for (const signal of stopSignals()) process.on(signal, () => app.stop(0));
+  app.done.then((code) => {
+    process.exitCode = code;
+    if (process.connected) process.disconnect();
+    setTimeout(() => process.exit(code), 2000).unref();
+  });
+}
+
 const [mode = "start", ...flags] = process.argv.slice(2);
 // After an update the page is already open. INSA_NO_OPEN is not used for that, because
 // launch.cmd also reads it to decide whether to keep a failed window open.
@@ -333,6 +353,8 @@ try {
   if (mode === "install") install();
   else if (mode === "build") build();
   else if (mode === "check") check();
+  else if (mode === "desktop") runDesktop(flags);
+  else if (mode === "app") runApp();
   else if (mode === "launch") {
     // Checked before anything is installed or rebuilt under a running app.
     await requireFree(3000);

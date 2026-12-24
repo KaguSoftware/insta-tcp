@@ -4,10 +4,11 @@ import { useAnimate, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Mascot } from "@/components/mascot";
-import { Button, ScrollArea } from "@/components/ui";
+import { Button, ScrollArea, useToast } from "@/components/ui";
+import { toApiError } from "@/lib/api";
 import { instagramLinks, percent, splitLinks } from "@/lib/format";
 import { set } from "@/lib/store";
-import { addFiles, addLinks, pasteLink } from "../shared/intake";
+import { addFiles, addLinks, pasteLink, transcribeAgain, type Added } from "../shared/intake";
 import { useRoomy, useSecure } from "../shared/media";
 import { FIELD, takeWanted } from "../shared/nav";
 import { useStore } from "../shared/useStore";
@@ -25,6 +26,7 @@ export function Home() {
     if (!reduced) void animate(cat.current, { y: [0, -18, 0], scaleY: [1, 1.06, 1] }, { type: "spring", bounce: 0.45, duration: 0.55 });
   };
   const router = useRouter();
+  const { toast } = useToast();
   const draft = useStore((s) => s.draft);
   const notice = useStore((s) => s.notice);
   const adding = useStore((s) => s.adding);
@@ -44,6 +46,26 @@ export function Home() {
     if (id) router.push(`/t/${id}`);
   };
 
+  const again = async (url: string) => {
+    try {
+      open(await transcribeAgain(url));
+    } catch (cause) {
+      const { message, hint } = toApiError(cause);
+      toast({ title: message, description: hint, tone: "danger" });
+    }
+  };
+
+  /** Opens what went in, and says what was already there. */
+  const report = ({ open: id, existing, repeats }: Added) => {
+    open(id);
+    if (existing) {
+      const url = existing.status === "done" ? existing.url : null;
+      toast({ title: "Already in your library", action: url ? { label: "Transcribe again", onClick: () => void again(url) } : undefined });
+    } else if (repeats) {
+      toast({ title: repeats === 1 ? "1 link was already in your library." : `${repeats} links were already in your library.` });
+    }
+  };
+
   const submit = async () => {
     if (sending) return;
     // A whole message pasted in: take the links out of it.
@@ -56,7 +78,7 @@ export function Home() {
     } else {
       setSending(true);
       pounce();
-      open(await addLinks(urls));
+      report(await addLinks(urls));
       setSending(false);
     }
     field.current?.focus({ preventScroll: true });

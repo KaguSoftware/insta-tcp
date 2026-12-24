@@ -1,4 +1,4 @@
-"""Audio with Range support, thumbnails, slides and downloads."""
+"""Audio with Range support, thumbnails, slides and downloads, with their cache rules."""
 
 import io
 import mimetypes
@@ -13,6 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Header, Response
 from fastapi.responses import StreamingResponse
 
+from app import covers
 from app.api.common import JobId, QueueDep, bad_request, failure
 from app.errors import AppError
 from app.queue import Queue, slide_name
@@ -41,7 +42,9 @@ TYPES = {
     ".webp": "image/webp",
 }
 CHUNK = 256 * 1024
-SAFE = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"}
+SAFE = {"X-Content-Type-Options": "nosniff"}
+CHECKED = "private, no-cache"  # kept, but asked about every time
+FOREVER = "private, max-age=31536000, immutable"
 
 
 def content_type(path: Path) -> str:
@@ -75,6 +78,32 @@ def read(path: Path, start: int, length: int) -> Iterator[bytes]:
             yield chunk
 
 
+def etag(path: Path, key: str) -> str:
+    """Strong: it names the exact file, without reading it."""
+    stat = path.stat()
+    return f'"{key}-{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+
+
+def unchanged(header: str | None, tag: str) -> bool:
+    """Whether If-None-Match already has this file."""
+    given = [value.strip().removeprefix("W/") for value in (header or "").split(",")]
+    return tag in given or "*" in given
+
+
+def cached(
+    path: Path, row, v: str | None, if_none_match: str | None, kind: str
+) -> Response:
+    """A picture, kept for good when its address names the files it came from."""
+    tag = etag(path, row["media_key"])
+    headers = SAFE | {
+        "Cache-Control": FOREVER if v == row["media_key"] else CHECKED,
+        "ETag": tag,
+    }
+    if unchanged(if_none_match, tag):
+        return Response(status_code=304, headers=headers)
+    return Response(path.read_bytes(), headers=headers, media_type=kind)
+
+
 def unavailable() -> AppError:
     return AppError(
         "not_found", "That file is not available.", "Add the post again.", 404
@@ -93,10 +122,21 @@ def audio(
     job_id: JobId,
     queue: QueueDep,
     range_header: Annotated[str | None, Header(alias="range")] = None,
+    if_range: Annotated[str | None, Header()] = None,
+    if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
-    path = media_file(queue, job_id, "audio_file")
+    row = queue.require(job_id)
+    path = queue.file(row, "audio_file")
+    if path is None:
+        raise unavailable()
+    tag = etag(path, row["media_key"])
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": CHECKED, "ETag": tag} | SAFE
+    if unchanged(if_none_match, tag):
+        return Response(status_code=304, headers=headers)
     size = path.stat().st_size
-    headers = {"Accept-Ranges": "bytes"} | SAFE
+    # A part of a file that has changed since would not fit the rest the client has.
+    if if_range is not None and if_range.strip() != tag:
+        range_header = None
     bounds = parse_range(range_header, size)
     status = 200
     start, end = 0, size - 1
@@ -113,20 +153,37 @@ def audio(
 
 
 @router.get("/thumbnail")
-def thumbnail(job_id: JobId, queue: QueueDep) -> Response:
-    path = media_file(queue, job_id, "thumbnail_file")
-    return Response(path.read_bytes(), headers=SAFE, media_type=content_type(path))
+def thumbnail(
+    job_id: JobId,
+    queue: QueueDep,
+    v: str | None = None,
+    size: str | None = None,
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> Response:
+    row = queue.require(job_id)
+    path = queue.file(row, "thumbnail_file")
+    if path is None:
+        raise unavailable()
+    if size == "small":
+        path = covers.small(path)
+    return cached(path, row, v, if_none_match, content_type(path))
 
 
 @router.get("/slides/{number}")
-def slide(job_id: JobId, number: str, queue: QueueDep) -> Response:
+def slide(
+    job_id: JobId,
+    number: str,
+    queue: QueueDep,
+    v: str | None = None,
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> Response:
     row = queue.require(job_id)
     if not re.fullmatch(r"[1-9]\d{0,3}", number) or int(number) > (row["slides"] or 0):
         raise unavailable()
     path = queue.folder(job_id) / slide_name(int(number))
     if not path.is_file():
         raise unavailable()
-    return Response(path.read_bytes(), headers=SAFE, media_type="image/jpeg")
+    return cached(path, row, v, if_none_match, "image/jpeg")
 
 
 def slides_zip(queue: Queue, job_id: str, text: str) -> bytes:

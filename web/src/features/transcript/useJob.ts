@@ -14,12 +14,22 @@ export function useJob(id: string) {
   useEffect(() => {
     if (!absent) return;
     let live = true;
-    api.get(id).then(
-      (found) => live && upsert(found),
-      (cause) => live && cause instanceof ApiFailure && cause.error.code !== "network" && setMissing(true),
-    );
+    let again: ReturnType<typeof setTimeout>;
+    const ask = (wait: number) =>
+      api.get(id).then(
+        (found) => live && upsert(found),
+        (cause) => {
+          if (!live) return;
+          const code = cause instanceof ApiFailure ? cause.error.code : "network";
+          // Only a real no is final. A service that is away or starting is asked again.
+          if (code !== "network" && code !== "internal") setMissing(true);
+          else again = setTimeout(() => ask(Math.min(wait * 2, 4000)), wait);
+        },
+      );
+    void ask(150);
     return () => {
       live = false;
+      clearTimeout(again);
     };
   }, [id, absent]);
   return { job, missing: absent && missing };

@@ -62,9 +62,11 @@ let lastFound: Found | null = null;
 /** Server search. Old results stay on screen until new ones land. */
 export function useSearch(query: string): Found | null {
   const [result, setResult] = useState<Found | null>(() => (lastFound?.query === query ? lastFound : null));
+  // Asked before the first snapshot, the worker may not be there to answer.
+  const ready = useStore((s) => s.ready);
   if (!query && result) setResult(null);
   useEffect(() => {
-    if (!query) return;
+    if (!query || !ready) return;
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -79,6 +81,6 @@ export function useSearch(query: string): Found | null {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [query]);
+  }, [query, ready]);
   return query ? result : null;
 }

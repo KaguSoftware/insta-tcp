@@ -12,7 +12,7 @@ from .engine.types import Segment, Word
 from .engine.worker import ChildFailed, ModelProcess
 from .errors import AppError, Cancelled
 
-__all__ = ["Segment", "Word", "release", "run"]
+__all__ = ["Segment", "Word", "preload", "release", "run"]
 
 # No free-VRAM check: int8 on the GPU works with far less than it appears to need.
 DEVICES = (("cuda", "int8_float16"), ("cpu", "int8"))
@@ -76,6 +76,32 @@ def run(
         "Retry. If it keeps failing, restart the app and close other programs using the GPU.",
         500,
     )
+
+
+def preload(cancelled: Callable[[], bool]) -> None:
+    """Load the speech model ahead of its first request, if the model process is free.
+
+    The process is released after the same idle time as after a run.
+    """
+    if models.state("transcribe") != "ready" or not _busy.acquire(blocking=False):
+        return
+    try:
+        device, compute = DEVICES[0]
+        model = models.ensure("transcribe", lambda _: None)
+        request = {
+            "model": str(model),
+            "device": device,
+            "compute": compute,
+            "load": True,
+        }
+        for _ in _process.request(request, cancelled):
+            pass
+    except Cancelled:
+        pass
+    except ChildFailed as exc:
+        log.warning("could not load the model early on %s: %s", device, exc)
+    finally:
+        _busy.release()
 
 
 def release() -> None:

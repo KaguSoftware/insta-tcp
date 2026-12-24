@@ -145,7 +145,7 @@ export function Sidebar() {
   const mac = useMac();
   const keys = (name: "sidebar" | "search") => (mac === null ? undefined : keyLabel(name, mac));
   return (
-    <aside data-sidebar aria-label="Sidebar" className="sticky top-0 hidden h-dvh min-w-0 border-r border-line bg-ground lg:block">
+    <aside data-sidebar aria-label="Sidebar" className="sticky top-[var(--titlebar)] hidden h-[calc(100dvh-var(--titlebar))] min-w-0 border-r border-line bg-ground lg:block">
       <div className="side-full flex flex-col">
         <div className="flex shrink-0 items-center justify-between gap-2 px-2 py-2">
           <Link href={HOME} className="flex h-11 min-w-0 items-center gap-2.5 rounded-control px-2 font-[650] tracking-tight">
@@ -214,7 +214,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-line bg-ground pt-[env(safe-area-inset-top)] lg:hidden">
+      <header data-topbar className="sticky top-[var(--titlebar)] z-40 border-b border-line bg-ground pt-[env(safe-area-inset-top)] lg:hidden">
         <div className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-2 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
           <Button icon="menu" className="justify-self-start" aria-expanded={open} aria-haspopup="dialog" onClick={() => set({ drawer: true })}>
             Menu

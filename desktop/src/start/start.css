@@ -1,0 +1,130 @@
+/* The start page, in the page's own colours (web/src/app/globals.css). */
+@font-face {
+  font-family: "Atkinson";
+  src: url("atkinson.woff2") format("woff2");
+  font-weight: 200 800;
+}
+
+:root {
+  color-scheme: light;
+  --ground: #f7f7f5;
+  --text: #1f1f1d;
+  --muted: #696964;
+  --fill: #ecece8;
+  --on-action: #ffffff;
+  --eye: #ffffff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #121211;
+  --text: #cfcdc4;
+  --muted: #98968e;
+  --fill: #272724;
+  --on-action: #121211;
+  --eye: #121211;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --muted: var(--text);
+  }
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--ground);
+  color: var(--text);
+  font: 17px/1.5 "Atkinson", system-ui, sans-serif;
+  user-select: none;
+}
+
+.titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 36px;
+  -webkit-app-region: drag;
+}
+
+main {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 36px 32px;
+  text-align: center;
+}
+
+svg {
+  width: 72px;
+  height: 72px;
+  flex: none;
+}
+
+.body {
+  fill: var(--text);
+}
+
+.eyes {
+  fill: var(--eye);
+}
+
+p {
+  margin: 0;
+  max-width: 24rem;
+  /* Kept free, so that a longer line does not move the cat. */
+  min-height: 1.5em;
+}
+
+#hint {
+  color: var(--muted);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+progress {
+  appearance: none;
+  width: 220px;
+  height: 3px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--fill);
+}
+
+progress::-webkit-progress-bar {
+  background: var(--fill);
+}
+
+progress::-webkit-progress-value {
+  background: var(--text);
+}
+
+button {
+  font: inherit;
+  font-weight: 650;
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--on-action);
+  cursor: pointer;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}

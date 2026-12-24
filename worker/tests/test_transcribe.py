@@ -123,3 +123,36 @@ def test_idle_child_is_released(tmp_path, monkeypatch):
     child = transcribe._process.process
     child.wait(timeout=5)
     assert transcribe._process.process in (None, child)
+
+
+def test_preload_leaves_a_warm_child_for_the_first_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "state", lambda name: "ready")
+    loader = tmp_path / "loader.py"
+    loader.write_text(
+        CHILD.replace(
+            "    r = json.loads(line)\n",
+            "    r = json.loads(line)\n"
+            "    if r.get('load'):\n"
+            "        send(type='done')\n"
+            "        continue\n",
+        )
+    )
+    monkeypatch.setattr(
+        transcribe._process, "command", [sys.executable, "-I", str(loader)]
+    )
+    transcribe.preload(lambda: False)
+    pid = transcribe._process.process.pid
+    assert transcribe._process._timer is not None  # still released when idle
+    run(tmp_path, "ok")
+    assert transcribe._process.process.pid == pid
+
+
+def test_preload_needs_the_model_and_stops_on_cancel(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "state", lambda name: "missing")
+    transcribe.preload(lambda: False)
+    assert transcribe._process.process is None
+    monkeypatch.setattr(models, "state", lambda name: "ready")
+    transcribe.preload(lambda: True)
+    assert transcribe._process.process is None
+    # And the process is free again for a run.
+    assert run(tmp_path, "silent")[0] == []

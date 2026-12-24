@@ -99,21 +99,24 @@ function readText(path) {
   }
 }
 
-/** Runs the Mac installer and, if it fails, records why and brings the app back. */
+/** Runs the Mac installer and, if it fails, records why and opens the app if it is gone. */
 const MAC_HELPER = `
-installer="$1" log="$2" result="$3" support="$4" app="$5"
+installer="$1" log="$2" result="$3" app="$4"
 /bin/bash "$installer" >"$log" 2>&1 </dev/null && exit 0
-mkdir -p "$(dirname "$result")" "$support/run"
+mkdir -p "$(dirname "$result")"
 tr '\\r' '\\n' <"$log" | grep '[A-Za-z]' | tail -n 2 | tr '\\n' ' ' >"$result"
-case "$(/bin/bash "$support/insa.sh" status 2>/dev/null)" in
-ready | starting) ;;
-*)
-  : >"$support/run/no-browser"
-  /usr/bin/open "$app"
-  ;;
-esac
+/usr/bin/pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1 || /usr/bin/open "$app"
 exit 1
 `;
+
+// What would make the reopened app start as plain Node, or with this run's ports and key.
+const OURS = [
+  "INSA_APP_KEY",
+  "INSA_APP_PORT",
+  "INSA_WORKER_PORT",
+  "INSA_LIFELINE",
+  "INSA_APP_PATH",
+];
 
 export function createUpdater({
   root, // the app's own folder, which holds VERSION
@@ -411,10 +414,12 @@ export function createUpdater({
       "PYTHONHOME",
       "PYTHONUTF8",
       "PYTHONUNBUFFERED",
+      ...OURS,
     ];
     // The Mac installer would take its files from there instead of from GitHub.
     if (!source.local) clear.push("INSA_RELEASE_URL");
-    return Object.fromEntries(Object.entries(env).filter(([name]) => !clear.includes(name.toUpperCase())));
+    const keep = ([name]) => !clear.includes(name.toUpperCase()) && !/^(ELECTRON|NODE)_/i.test(name);
+    return Object.fromEntries(Object.entries(env).filter(keep));
   }
 
   // setup.cs and install.ps1 kill whatever runs from the install folder, so the setup
@@ -439,12 +444,13 @@ export function createUpdater({
   async function launchMac() {
     const log = join(home, "logs", "update.log");
     mkdirSync(dirname(log), { recursive: true });
-    const app = join(userHome, "Applications", "insa-url.app");
-    const args = ["-c", MAC_HELPER, "insa-update", ready.file, log, resultFile, home, app];
+    // Where this copy is, as the desktop app says. The installer replaces it there.
+    const app = env.INSA_APP_PATH || join(userHome, "Applications", "insa-url.app");
+    const args = ["-c", MAC_HELPER, "insa-update", ready.file, log, resultFile, app];
     // Detached: a session of its own, which stopping the app does not reach.
     const child = spawn("/bin/bash", args, {
       cwd: home,
-      env: { ...helperEnv(), INSA_UPDATE: "1" },
+      env: { ...helperEnv(), INSA_UPDATE: "1", INSA_APP_PATH: app },
       detached: true,
       stdio: "ignore",
     });

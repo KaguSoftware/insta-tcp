@@ -13,6 +13,8 @@ __pycache__/
 # private, local-only data
 data/
 models/
+shell/
+updates/
 .env*
 !.env.example
 cookies*.txt

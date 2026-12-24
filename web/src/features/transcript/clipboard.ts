@@ -13,7 +13,7 @@ function select(text: string) {
   const copied = document.execCommand("copy");
   area.remove();
   back?.focus({ preventScroll: true });
-  if (!copied) throw new Error("The browser refused to copy.");
+  if (!copied) throw new Error("Copying was refused.");
 }
 
 /** Takes a promise too, so the click's permission survives fetching the text. */
@@ -50,7 +50,7 @@ function both(html: string, text: string) {
   } finally {
     document.removeEventListener("copy", put, true);
   }
-  if (!taken) throw new Error("The browser refused to copy.");
+  if (!taken) throw new Error("Copying was refused.");
 }
 
 /**

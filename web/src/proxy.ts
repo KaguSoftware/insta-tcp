@@ -3,16 +3,26 @@ import { NextResponse, type NextRequest } from "next/server";
 // Both servers only listen on loopback, but any web page the user visits can still
 // aim requests at them. These checks mirror the worker's (CONTRACT.md, Security).
 
-const APP_PORT = "3000";
+// The desktop app chooses its own port and key; both are fixed for as long as this runs.
+const APP_PORT = /^\d{2,5}$/.test(process.env.INSA_APP_PORT ?? "") ? process.env.INSA_APP_PORT! : "3000";
+const APP_KEY = process.env.INSA_APP_KEY ?? "";
 const isDev = process.env.NODE_ENV === "development";
 
-/** 3000, plus in development the port this server was actually started on. */
+/** The app's port, plus in development the port this server was actually started on. */
 function allowedPorts(): string[] {
   const extra = isDev ? [process.env.INSA_DEV_PORT, process.env.PORT] : [];
   return [APP_PORT, ...extra.filter((port): port is string => !!port)];
 }
 
 const hosts = () => allowedPorts().flatMap((p) => [`127.0.0.1:${p}`, `localhost:${p}`]);
+
+/** Compared in full, so that how long it takes says nothing about where it differs. */
+function sameKey(given: string | null): boolean {
+  if (given === null || given.length !== APP_KEY.length) return false;
+  let different = 0;
+  for (let i = 0; i < APP_KEY.length; i++) different |= given.charCodeAt(i) ^ APP_KEY.charCodeAt(i);
+  return different === 0;
+}
 
 /** A 403 for a request that must not be served, otherwise null. */
 export function reject(request: Request): Response | null {
@@ -29,6 +39,7 @@ export function reject(request: Request): Response | null {
     headers.get("sec-fetch-dest") === "document";
 
   const ok =
+    (!APP_KEY || sameKey(headers.get("x-insa-key"))) &&
     allowed.includes(headers.get("host")?.toLowerCase() ?? "") &&
     (origin === null || allowed.some((host) => origin === `http://${host}`)) &&
     (headers.get("sec-fetch-site")?.toLowerCase() !== "cross-site" || linkToPage) &&
@@ -40,7 +51,7 @@ export function reject(request: Request): Response | null {
       error: {
         code: "forbidden",
         message: "This request was blocked.",
-        hint: `Use the app at http://localhost:${APP_PORT}.`,
+        hint: APP_KEY ? "Use the insa-url app." : `Use the app at http://localhost:${APP_PORT}.`,
       },
     },
     { status: 403, headers: securityHeaders },

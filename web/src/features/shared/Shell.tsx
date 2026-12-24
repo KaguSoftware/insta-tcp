@@ -7,7 +7,7 @@ import { getState, set } from "@/lib/store";
 import { addFiles } from "./intake";
 import { Sidebar, TopBar } from "./Frame";
 import { useSecure } from "./media";
-import { NEW } from "./nav";
+import { goNew, HISTORY, HOME, NEW } from "./nav";
 import { useSystemTheme } from "./Reading";
 import { useUpdates } from "./useUpdates";
 import { useStore } from "./useStore";
@@ -68,6 +68,21 @@ function useDrop() {
   return over;
 }
 
+/** The desktop app asks for a page: from its tray, its menu or a notification. */
+function useShellPaths() {
+  const router = useRouter();
+  useEffect(
+    () =>
+      window.insa?.onOpen((path) => {
+        if (path !== HOME && path !== NEW && path !== HISTORY && !/^\/t\/[0-9a-f]+$/i.test(path)) return;
+        set({ drawer: false, panel: null });
+        if (path === NEW) goNew(location.pathname, router.push);
+        else if (path !== location.pathname) router.push(path);
+      }),
+    [router],
+  );
+}
+
 /** Whether phone access can be managed from here. A phone is told 403 and never sees the entry. */
 function useRemoteCheck(ready: boolean) {
   useEffect(() => {
@@ -92,6 +107,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const lost = useStore((s) => s.lost);
   const over = useDrop();
   const secure = useSecure();
+  // Only the desktop app closes itself to update, so only it says so.
+  const installing = useStore((s) => s.update?.state === "installing" && Boolean(window.insa));
+  useShellPaths();
   useRemoteCheck(useStore((s) => s.ready));
   useSystemTheme();
   return (
@@ -99,7 +117,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <ToastProvider>
         <a
           href="#content"
-          className="fixed top-2 left-2 z-[95] -translate-y-24 rounded-control bg-action px-4 py-2.5 text-sm font-medium text-on-action focus:translate-y-0"
+          data-skip
+          className="fixed top-[calc(var(--titlebar)+0.5rem)] left-2 z-[95] -translate-y-24 rounded-control bg-action px-4 py-2.5 text-sm font-medium text-on-action focus:translate-y-0"
         >
           Skip to content
         </a>
@@ -113,7 +132,18 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <p role="status" className="pointer-events-none fixed right-0 bottom-3 left-[var(--sidebar)] z-30 text-center text-sm text-muted">
-          {lost ? (secure ? "Reconnecting" : "Not connected to your PC. Reconnecting") : ""}
+          {installing ? (
+            // On its own ground, so it stays readable over whatever is under it until the app quits.
+            <span className="rounded-control bg-surface px-3 py-2 text-text shadow-lift">Installing the update. insa-url will close and open again.</span>
+          ) : lost ? (
+            secure ? (
+              "Reconnecting"
+            ) : (
+              "Not connected to your PC. Reconnecting"
+            )
+          ) : (
+            ""
+          )}
         </p>
         <div
           aria-hidden

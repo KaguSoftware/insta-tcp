@@ -19,10 +19,22 @@ static class Setup
     {
         try
         {
+            Directory.CreateDirectory(Path.Combine(installed, "data"));
             File.WriteAllText(Path.Combine(installed, @"data\update-result.txt"), "Setup could not start. " + reason);
-            ProcessStartInfo app = new ProcessStartInfo(Path.Combine(installed, "launch.cmd"));
+            // Versions up to 0.1.2 have no program of their own, only launch.cmd.
+            string exe = Path.Combine(installed, @"app\insa-url.exe");
+            bool desktop = File.Exists(exe);
+            ProcessStartInfo app = new ProcessStartInfo(desktop ? exe : Path.Combine(installed, "launch.cmd"));
             app.UseShellExecute = false;
-            app.EnvironmentVariables["INSA_NO_BROWSER"] = "1";
+            // Nothing of the run that started this may reach the app.
+            string[] names = new string[app.EnvironmentVariables.Count];
+            app.EnvironmentVariables.Keys.CopyTo(names, 0);
+            foreach (string name in names)
+            {
+                string upper = name.ToUpperInvariant();
+                if (upper.StartsWith("ELECTRON_") || upper.StartsWith("INSA_")) app.EnvironmentVariables.Remove(name);
+            }
+            if (!desktop) app.EnvironmentVariables["INSA_NO_BROWSER"] = "1";
             Process.Start(app);
         }
         catch (Exception problem)

@@ -5,11 +5,13 @@ import { memo, useState, ViewTransition, type ReactNode, type Ref } from "react"
 import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Icon } from "@/components/icons";
 import { IconButton, Menu, spring, type MenuItem } from "@/components/ui";
+import { api } from "@/lib/api";
 import { clock, jobName, percent } from "@/lib/format";
 import { slideCount } from "@/lib/slides";
 import { isSending, set } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { Bar } from "../shared/Bar";
+import { usePrefetch } from "../transcript/cache";
 import type { Action } from "./actions";
 
 export const isRunning = (job: Job) => job.status === "queued" || job.status === "downloading" || job.status === "transcribing";
@@ -22,22 +24,27 @@ export function stageName(job: Job, gettingModel: boolean): string {
   return `${stage} ${percent(job.progress) ?? ""}`;
 }
 
-/** The cover, in a box that is there whether or not the picture arrives. */
-export function Cover({ job }: { job: Job }) {
-  const [broken, setBroken] = useState(false);
+/**
+ * The cover, in a box that is there whether or not the picture arrives. Lists take a
+ * small copy; the transcript's own page takes the `original`.
+ */
+export function Cover({ job, original = false }: { job: Job; original?: boolean }) {
+  // Which files failed: a picture written again gets another try.
+  const [broken, setBroken] = useState<string | null>(null);
   return (
     <span aria-hidden className="relative grid h-13 w-10 shrink-0 place-items-center overflow-hidden rounded-chip bg-fill text-muted">
       <Icon name={job.status === "error" ? "warning" : job.slides ? "images" : job.kind === "file" ? "volume" : "play"} size={16} />
-      {job.hasThumbnail && !broken ? (
+      {job.hasThumbnail && broken !== job.mediaKey ? (
         // A local file from the worker; next/image would add nothing.
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={`/api/jobs/${job.id}/thumbnail`}
+          src={api.coverUrl(job.id, job.mediaKey, !original)}
           alt=""
           width={40}
           height={52}
-          loading="lazy"
-          onError={() => setBroken(true)}
+          loading={original ? "eager" : "lazy"}
+          decoding="async"
+          onError={() => setBroken(job.mediaKey)}
           className="absolute inset-0 size-full object-cover"
         />
       ) : null}
@@ -117,6 +124,7 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
   const still = searching || Boolean(reduced);
   const custom = { still, instant: isSending(job) };
   const [item, setItem] = useState<HTMLLIElement | null>(null);
+  const ahead = usePrefetch(job);
   const name = jobName(job);
   const running = isRunning(job);
   const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
@@ -149,6 +157,7 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
       <div
         className={`here relative flex h-21 items-center gap-3.5 rounded-control py-1 pr-1 pl-2 ${current ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
         data-here={current || undefined}
+        {...ahead}
       >
         <Travels name={`cover-${job.id}`} when={travels}>
           <Cover job={job} />

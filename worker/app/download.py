@@ -87,7 +87,10 @@ def fetch(
     dest: Path,
     on_progress: Callable[[float | None], None],
     cancelled: Callable[[], bool],
+    on_sound: Callable[[], None] | None = None,
 ) -> list[MediaItem]:
+    """on_sound is called before a download that is known to have sound."""
+
     def check() -> None:
         if cancelled():
             raise Cancelled
@@ -133,6 +136,9 @@ def fetch(
                 position["item"] = number
                 if entry.get("formats"):
                     videos += 1
+                    if on_sound and _has_sound(entry):
+                        on_sound()
+                        on_sound = None
                     item = _fetch_video(ydl, url, post, entry, dest, videos)
                     check()
                     if item:
@@ -166,6 +172,13 @@ def _discard_sources(dest: Path) -> None:
     for pattern in ("source-*", "slide-*"):
         for leftover in dest.glob(pattern):
             leftover.unlink(missing_ok=True)
+
+
+def _has_sound(entry: dict) -> bool:
+    """Only True when a format says so: a silent video's formats name no audio codec."""
+    return any(
+        f.get("acodec") not in (None, "none") for f in entry.get("formats") or []
+    )
 
 
 def _cover(entry: dict) -> str | None:

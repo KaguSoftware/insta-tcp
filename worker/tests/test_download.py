@@ -522,3 +522,29 @@ def test_cancel_between_pictures(monkeypatch, clips, tmp_path):
 def test_nothing_usable(monkeypatch, clips, tmp_path):
     fake_ydl(monkeypatch, clips, {"id": "a", "formats": []})
     assert code_of(fetch, tmp_path) == "image_only"
+
+
+@pytest.mark.parametrize(
+    ("formats", "told"),
+    [
+        ([{"acodec": "none"}, {"acodec": "mp4a.40.5"}], 1),
+        ([{}], 0),  # not known: a silent video looks like this
+        ([{"acodec": "none"}], 0),
+    ],
+)
+def test_sound_is_announced_before_the_download(
+    monkeypatch, clips, tmp_path, formats, told
+):
+    video = {"id": "a", "clip": "sound", "formats": formats}
+    post = {"_type": "playlist", "id": "Abc", "entries": [video, {**video, "id": "b"}]}
+    fake_ydl(monkeypatch, clips, post)
+    heard: list[list] = []
+    job = tmp_path / "job"
+    download.fetch(
+        "instagram.com/p/Abc",
+        job,
+        lambda _: None,
+        lambda: False,
+        on_sound=lambda: heard.append(list(job.glob("audio-*"))),
+    )
+    assert heard == [[]] * told

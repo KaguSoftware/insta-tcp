@@ -8,7 +8,7 @@ import { Button, IconButton, Menu, SegmentedControl, Tooltip, useToast, type Men
 import { api, toApiError } from "@/lib/api";
 import { direction, jobName, languageName, percent, plainText, sentenceAt, spoken, toParagraphs, toSentences } from "@/lib/format";
 import { slideCount, slidesHtml, slidesText } from "@/lib/slides";
-import { getState, hide, set, upsert } from "@/lib/store";
+import { getState, hide, isSending, newestFirst, set, upsert } from "@/lib/store";
 import type { Job, TranscriptLang } from "@/lib/types";
 import { Cover } from "../library/Entry";
 import { goNew, HISTORY } from "../shared/nav";
@@ -19,6 +19,7 @@ import { Swap } from "../shared/Swap";
 import { useSecure } from "../shared/media";
 import { useStore } from "../shared/useStore";
 import { seek, toggle, useAudio } from "./audio";
+import { prefetch } from "./cache";
 import { canAwaitCopy, copyRich, copyText } from "./clipboard";
 import { usePictures } from "./pictures";
 import { Player } from "./Player";
@@ -156,6 +157,22 @@ function Reader({ job }: { job: Job }) {
     return () => clearTimeout(timer);
   }, [next, lang, keepPlace]);
 
+  // Once this one is here, the ones above and below are fetched for Alt and an arrow.
+  const settled = lines.complete;
+  useEffect(() => {
+    if (!settled) return;
+    const timer = setTimeout(() => {
+      const { jobs, hidden } = getState();
+      const list = Object.values(jobs)
+        .filter((other) => !hidden.has(other.id) && !isSending(other))
+        .sort(newestFirst);
+      const here = list.findIndex((other) => other.id === job.id);
+      if (here < 0) return;
+      for (const other of [list[here - 1], list[here + 1]]) if (other) prefetch(other);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [settled, job.id]);
+
   useEffect(() => {
     // Not from a field someone has started typing in while the page was on its way.
     if (!document.activeElement?.closest("input, textarea")) heading.current?.focus({ preventScroll: true });
@@ -243,7 +260,7 @@ function Reader({ job }: { job: Job }) {
   const [copying, setCopying] = useState(false);
   const secure = useSecure();
   // Over plain HTTP nothing can be waited for after the click, so the pictures come first.
-  const pictures = usePictures(job.id, slides ?? 0, done && !secure);
+  const pictures = usePictures(job.id, slides ?? 0, job.mediaKey, done && !secure);
 
   const copy = useCallback(async () => {
     if (slides) {
@@ -294,7 +311,7 @@ function Reader({ job }: { job: Job }) {
     setCopied(false);
     try {
       if ((await copyRich(html, words)) === "all") setCopied(true);
-      else toast({ title: "Copied the text only.", description: "The browser would not take the pictures." });
+      else toast({ title: "Copied the text only.", description: "The pictures could not be copied. Try again, or export them." });
     } catch {
       toast(
         pictures.peek().failed
@@ -458,7 +475,7 @@ function Reader({ job }: { job: Job }) {
         <div className={`${column} flex items-start gap-4`} style={width}>
           <ViewTransition name={`cover-${job.id}`} share={MORPH} default="none">
             <div className="mt-0.5 shrink-0">
-              <Cover job={job} />
+              <Cover job={job} original />
             </div>
           </ViewTransition>
           <div className="min-w-0 flex-1">

@@ -210,9 +210,10 @@ function Panel() {
             {tailscale
               ? "Check that Tailscale is on, on both the phone and this computer."
               : "Check that it is on the same Wi-Fi as this computer."}{" "}
+            {/* The desktop app is what the firewall sees there; a development copy runs under Node. */}
             {mac
-              ? "Then check that the macOS firewall allows incoming connections for node."
-              : "Then check that Windows lets Node.js through its firewall, with this network set to Private."}
+              ? `Then check that the macOS firewall allows incoming connections for ${window.insa ? "insa-url" : "node"}.`
+              : `Then check that Windows lets ${window.insa ? "insa-url" : "Node.js"} through its firewall, with this network set to Private.`}
           </p>
         </div>
       ) : null}

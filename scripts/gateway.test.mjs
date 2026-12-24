@@ -32,7 +32,9 @@ before(async () => {
     }
     req.on("end", () => {
       record.body = Buffer.concat(chunks).toString();
+      const cache = new URL(req.url, "http://upstream").searchParams.get("cache");
       res.writeHead(200, {
+        ...(cache && { "cache-control": cache }),
         "content-type": "text/plain",
         "set-cookie": "from=app",
         "access-control-allow-origin": "*",
@@ -636,4 +638,37 @@ test("a disk that refuses a save never crashes it, and nothing removed comes bac
   for (let i = 0; i < 40 && devices(); i++) await new Promise((done) => setTimeout(done, 50));
   assert.equal(devices(), 0);
   assert.equal((await gateway.control("GET", "/remote")).body.error, null);
+});
+
+/** A paired phone that only needs to ask. */
+async function paired(options) {
+  const phone = await on(options);
+  const cookie = await phone.login();
+  return (path, headers = {}) => phone.send(path, { headers: { cookie, ...headers } });
+}
+
+test("the app's key is added for the web server, and a phone's own never is", async () => {
+  const get = await paired({ appKey: "desktop-key" });
+  seen.length = 0;
+  await get("/api/jobs", { "x-insa-key": "forged" });
+  assert.equal(seen[0].headers["x-insa-key"], "desktop-key");
+});
+
+test("without a desktop app there is no key to add", async () => {
+  const get = await paired({ appKey: "" });
+  seen.length = 0;
+  await get("/api/jobs", { "x-insa-key": "forged" });
+  assert.equal(seen[0].headers["x-insa-key"], undefined);
+});
+
+test("a phone is never told it may keep an answer without asking", async () => {
+  const get = await paired();
+  for (const [given, passed] of [
+    ["private, max-age=31536000, immutable", "private, no-cache"],
+    ["private, no-cache", "private, no-cache"],
+    ["no-store", "no-store"],
+  ]) {
+    const answer = await get(`/api/jobs/a/thumbnail?cache=${encodeURIComponent(given)}`);
+    assert.equal(answer.headers["cache-control"], passed, given);
+  }
 });

@@ -31,7 +31,8 @@ def create_jobs(body: CreateJobs, queue: QueueDep) -> Created:
         except AppError as error:
             result.rejected.append(Rejected(url=raw, error=error.as_dict()))
         else:
-            result.created.append(queue.add_url(url))
+            job, existed = queue.add_url(url, body.again)
+            (result.existing if existed else result.created).append(job)
     return result
 
 

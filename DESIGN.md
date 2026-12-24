@@ -17,6 +17,8 @@
 ## Navigation
 Everything is at most two clicks away, and people always see where they are and how to leave.
 
+**Title bar** (desktop app only): a strip of 36px in the page's own colour that moves the window, with the system's window buttons on it and nothing else. It is part of the page, not a bar of its own: no line, no title, no second logo.
+
 **Sidebar** (from 1024px, 272px wide, can be collapsed; the choice is remembered). It holds pages, not transcripts. Top to bottom: the cat's head and "insa-url", which go to the dashboard, with the collapse button beside them; search (Ctrl K); then **Dashboard**, **New** and **History**, each an icon and a word, the current one clearly marked. At the foot, one row of three icon buttons with tooltips: keyboard shortcuts, phone, settings. When an update is ready, **Restart to update** sits above that row. It sits on `--ground` with one `--line` at its edge.
 
 **Collapsed**, the same things in the same order are icons with tooltips. The button that opens it again is at the top and shows the same panel icon as the one that closed it, so it is never in doubt how to get the sidebar back.
@@ -41,7 +43,11 @@ Anywhere: Ctrl K or / search, N new, Ctrl B show or hide the sidebar, Alt Up and
 
 **Aa**: text size (five steps), Show times, and theme (Dark, Light, System). It lives in the toolbar on a transcript.
 
-**Settings**: a panel from the settings icon at the foot of the sidebar, on every page: text size, theme, the version, **Check for updates**, and a switch for checking automatically.
+**Settings**: a panel from the settings icon at the foot of the sidebar, on every page: text size, theme, the version, **Check for updates**, and a switch for checking automatically. In the desktop app also **Keep running when closed** and **Open at login**.
+
+**Starting** (desktop app): the window opens at once with the cat and one line saying what is happening, in the theme used last. The page replaces it without a flash. First-time setup on a Mac uses the same screen with its steps and a progress line. If something fails: one sentence on what happened, one on what to do, and **Try again**.
+
+**A link already in the library** opens its transcript straight away, with a toast that says so and offers **Transcribe again**.
 
 **Empty, error, not found**: the cat, one sentence, and one filled button that solves it.
 

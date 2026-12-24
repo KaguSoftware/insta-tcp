@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from app.errors import AppError
@@ -30,7 +31,29 @@ JobId = Annotated[str, Depends(get_job_id)]
 
 
 def failure(error: AppError, headers: dict[str, str] | None = None) -> JSONResponse:
+    headers = {"Cache-Control": "no-store"} | (headers or {})
     return JSONResponse({"error": error.as_dict()}, error.status, headers)
+
+
+class NoStore:
+    """Nothing is kept unless its route says otherwise (CONTRACT.md, Caching).
+
+    Plain ASGI, so event streams and uploads pass through untouched.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def mark(message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.app(scope, receive, mark)
 
 
 def bad_request(status: int = 400) -> AppError:
@@ -65,6 +88,7 @@ async def _crash(_: Request, exc: Exception) -> JSONResponse:
 
 
 def install_error_handlers(app: FastAPI) -> None:
+    app.add_middleware(NoStore)
     app.add_exception_handler(AppError, _app_error)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(HTTPException, _http)

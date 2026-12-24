@@ -58,14 +58,20 @@ class FakeEngine:
         self.go = threading.Event()
         self.started = threading.Event()
         self.models = {"transcribe": "ready", "translate": "ready"}
+        self.preloads = []
 
     def normalise_url(self, raw):
         if not raw.startswith("https://www.instagram.com/"):
             raise AppError("invalid_url", "Not a link.", "Paste an Instagram link.")
         return raw
 
-    def fetch(self, url, dest, on_progress, cancelled):
+    def preload(self, cancelled):
+        self.preloads.append(cancelled)
+
+    def fetch(self, url, dest, on_progress, cancelled, on_sound=None):
         self.fetches += 1
+        if on_sound and self.items and not self.silent:
+            on_sound()
         on_progress(0.5)
         items = []
         count = self.items + bool(self.pictures)

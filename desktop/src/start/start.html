@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'" />
+    <meta name="viewport" content="width=device-width" />
+    <title>insa-url</title>
+    <link rel="stylesheet" href="start.css" />
+    <script src="start.js" defer></script>
+  </head>
+  <body>
+    <div class="titlebar"></div>
+    <main>
+      <!-- The shapes of branding/mark-*.svg, coloured by the theme. -->
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path class="body" d="M14 53C6 53 4 46 4 37C4 28 4.5 19 6 10C7 3 13 2 17 6L27 15C30 14.3 34 14.3 37 15L47 6C51 2 57 3 58 10C59.5 19 60 28 60 37C60 46 58 53 50 53H31C27.5 58 22.5 61.5 16.5 62.4C14.6 62.7 13.9 60.8 15.1 59.6C17 57.7 18 55.6 18.2 53Z" />
+        <g class="eyes"><ellipse cx="21" cy="33" rx="4.8" ry="7.2" /><ellipse cx="43" cy="33" rx="4.8" ry="7.2" /></g>
+      </svg>
+      <p id="message" role="status">Starting insa-url</p>
+      <p id="hint" hidden></p>
+      <progress id="progress" max="4" hidden></progress>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

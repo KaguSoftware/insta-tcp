@@ -1,14 +1,15 @@
 /* The frame. Docked things measure themselves against these two:
-   --sidebar, the width taken on the left, and --topbar, the height taken at the top. */
+   --sidebar, the width taken on the left, and --topbar, the height taken at the top,
+   the desktop window's strip included. */
 :root {
   --sidebar: 0px;
-  --topbar: calc(3.5rem + 1px + env(safe-area-inset-top));
+  --topbar: calc(var(--titlebar) + 3.5rem + 1px + env(safe-area-inset-top));
 }
 
 @media (min-width: 64rem) {
   :root {
     --sidebar: 17rem;
-    --topbar: 0px;
+    --topbar: var(--titlebar);
   }
 
   /* Set before first paint by the script in the layout, so nothing jumps. */

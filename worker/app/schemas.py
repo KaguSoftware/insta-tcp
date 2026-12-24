@@ -38,6 +38,7 @@ class Job(Wire):
     duration: float | None = None
     has_thumbnail: bool = False
     has_audio: bool = False
+    media_key: str = "0"
     language: str | None = None
     device: Literal["cuda", "cpu"] | None = None
     translation: Translation = "none"
@@ -70,6 +71,7 @@ class Transcript(Wire):
 
 class CreateJobs(Wire):
     urls: list[str] = Field(min_length=1, max_length=50)
+    again: bool = False
 
 
 class Rejected(Wire):
@@ -79,6 +81,7 @@ class Rejected(Wire):
 
 class Created(Wire):
     created: list[Job]
+    existing: list[Job] = []
     rejected: list[Rejected]
 
 

@@ -53,6 +53,17 @@
   --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 40px rgb(0 0 0 / 0.36);
 }
 
+/* The desktop window has no title bar of its own: the page keeps this much free at the
+   top for moving it, and the system draws its buttons there. Zoomed out, the buttons
+   stand taller than 36px of the page, and the system says by how much. */
+:root {
+  --titlebar: 0px;
+}
+
+:root[data-desktop] {
+  --titlebar: max(36px, env(titlebar-area-height, 0px));
+}
+
 @media (prefers-contrast: more) {
   :root {
     --muted: var(--text);
@@ -295,4 +306,52 @@ li:has(a[data-row]:focus-visible) > .tile-ring {
   ::view-transition-new(.enter-prev) {
     --from: 0px;
   }
+}
+
+/* The desktop window. None of this reaches a browser or a phone. */
+[data-titlebar] {
+  display: none;
+}
+
+:root[data-desktop] [data-titlebar] {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--titlebar);
+  /* Over whatever scrolls under it, and under dialogs and their backdrops. */
+  z-index: 54;
+  background: var(--ground);
+  -webkit-app-region: drag;
+}
+
+:root[data-desktop] body {
+  padding-top: var(--titlebar);
+}
+
+/* Should one of these ever reach the strip, it takes the click, not the window. */
+:root[data-desktop] :is([data-radix-popper-content-wrapper], [data-skip]) {
+  -webkit-app-region: no-drag;
+}
+
+/* It behaves like an app, not a document: the frame stays put, the chrome is not text. */
+:root[data-desktop],
+:root[data-desktop] body {
+  overscroll-behavior: none;
+}
+
+:root[data-desktop] :is(a, button, label, summary, [role="button"]:not([data-s]), [role="switch"], [role="radio"], [role="tab"], [role="menuitem"]):not(:disabled, [aria-busy="true"], [data-disabled]) {
+  cursor: default;
+}
+
+:root[data-desktop] :is(button, [data-sidebar], [data-topbar], [data-strip], nav, h2, [role="menu"], [role="radiogroup"]) {
+  user-select: none;
+}
+
+/* The shortened title in the toolbar is still a title. */
+:root[data-desktop] [data-strip] p {
+  user-select: text;
+}
+
+:root[data-desktop] :is(a, img, svg) {
+  -webkit-user-drag: none;
 }

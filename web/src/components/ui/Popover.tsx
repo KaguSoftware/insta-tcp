@@ -3,6 +3,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { Popover as P } from "radix-ui";
 import { cn } from "./cn";
+import { clearOfTitlebar } from "./titlebar";
 import { useReturnFocus } from "./useReturnFocus";
 
 type PopoverProps = {
@@ -33,7 +34,7 @@ export function Popover({ trigger, anchor, children, label, open, onOpenChange, 
           side={side}
           align={align}
           sideOffset={8}
-          collisionPadding={10}
+          collisionPadding={clearOfTitlebar(10)}
           // Focus the panel, so no control looks chosen until the keyboard moves.
           {...focus}
           className={cn(

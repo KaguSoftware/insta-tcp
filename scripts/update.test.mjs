@@ -304,3 +304,37 @@ test("a development copy does not update itself", async () => {
   }
   assert.equal(source.asked.length, 0);
 });
+
+test("the reopened app gets nothing that would make it start as plain Node", async () => {
+  const env = {
+    INSA_PYTHON: "python",
+    PATH: "p",
+    ELECTRON_RUN_AS_NODE: "1",
+    ELECTRON_NO_ASAR: "1",
+    NODE_COMPILE_CACHE: "c",
+    NODE_OPTIONS: "--x",
+    INSA_APP_KEY: "k",
+    INSA_APP_PORT: "41000",
+    INSA_WORKER_PORT: "41001",
+    INSA_LIFELINE: "1",
+  };
+  const app = setup({ env });
+  await app.check();
+  await app.call("POST", "/update/install");
+  app.updater.close();
+  assert.deepEqual(app.spawned[0].options.env, { PATH: "p" });
+});
+
+test("on a Mac the installer is told where the app is", async () => {
+  const body = 'VERSION="0.2.0"\n';
+  const source = github({ name: "install.sh", body });
+  const env = { INSA_PYTHON: "python", INSA_APP_PATH: "/Applications/insa-url.app" };
+  const app = setup({ platform: "darwin", env, fetch: source.fetch });
+  await app.check();
+  await app.call("POST", "/update/install");
+  app.updater.close();
+  const [{ args, options }] = app.spawned;
+  assert.equal(options.env.INSA_APP_PATH, "/Applications/insa-url.app");
+  assert.equal(args.at(-1), "/Applications/insa-url.app");
+  assert.doesNotMatch(args[1], /insa\.sh/);
+});

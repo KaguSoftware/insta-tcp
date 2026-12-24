@@ -27,14 +27,14 @@ export interface Pictures {
  * Every slide's picture as a data URL, so a copy still has them when pasted elsewhere.
  * `early` fetches them before they are asked for.
  */
-export function usePictures(id: string, count: number, early: boolean) {
+export function usePictures(id: string, count: number, v: string, early: boolean) {
   const held = useRef<Pictures>({ ready: null, loading: null, failed: false });
 
   /** Starts fetching, unless that is already done or under way. */
   const load = useCallback((): Promise<string[]> => {
     const now = held.current;
     if (now.loading) return now.loading;
-    const loading = Promise.all(Array.from({ length: count }, (_, i) => dataUrl(api.slideUrl(id, i + 1))));
+    const loading = Promise.all(Array.from({ length: count }, (_, i) => dataUrl(api.slideUrl(id, i + 1, v))));
     const next: Pictures = { ready: null, loading, failed: false };
     held.current = next;
     loading.then(
@@ -48,11 +48,11 @@ export function usePictures(id: string, count: number, early: boolean) {
       },
     );
     return loading;
-  }, [id, count]);
+  }, [id, count, v]);
 
   useEffect(() => {
     held.current = { ready: null, loading: null, failed: false };
-  }, [id, count]);
+  }, [id, count, v]);
 
   useEffect(() => {
     if (early && count) load().catch(() => {});

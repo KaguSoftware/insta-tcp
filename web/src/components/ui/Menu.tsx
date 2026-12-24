@@ -4,6 +4,7 @@ import { useRef, type ReactElement } from "react";
 import { DropdownMenu as M } from "radix-ui";
 import { Icon, type IconName } from "../icons";
 import { cn } from "./cn";
+import { clearOfTitlebar } from "./titlebar";
 import { Tooltip } from "./Tooltip";
 
 export type MenuItem =
@@ -47,7 +48,7 @@ export function Menu({ trigger, items, align = "end", className, open, onOpenCha
         <M.Content
           align={align}
           sideOffset={6}
-          collisionPadding={10}
+          collisionPadding={clearOfTitlebar(10)}
           onCloseAutoFocus={(e) => {
             if (handOver.current) e.preventDefault();
             handOver.current = false;

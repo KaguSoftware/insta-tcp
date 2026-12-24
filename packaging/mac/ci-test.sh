@@ -1,53 +1,90 @@
 #!/bin/bash
-# The end to end test of the macOS install, for a throwaway GitHub runner only: it takes
-# port 3000, opens the app and deletes the insa-url it installed under a home folder of its own.
-#   bash packaging/mac/ci-test.sh <folder with the release files> <model cache folder>
+# The end to end test of the macOS install, for a throwaway GitHub runner only: it installs
+# into the real home folder and into /Applications, opens the app and removes it all again.
+# The real home folder, because the app asks macOS where it is and ignores $HOME.
+#   bash packaging/mac/ci-test.sh <folder with the release files> <model cache folder> [<pictures folder>]
 set -euo pipefail
 
 fail() {
   printf '::error::%s\n' "$*" >&2
-  [ ! -f "${log:-}" ] || tail -n 80 "$log" >&2
   exit 1
 }
 step() { printf '\n=== %s ===\n' "$*"; }
 
 [ "${GITHUB_ACTIONS:-}" = "true" ] || fail "This test only runs on GitHub Actions."
-[ -n "${1:-}" ] && [ -n "${2:-}" ] || fail "Usage: ci-test.sh <release folder> <model cache folder>"
-repo="$(cd "$(dirname "$0")/../.." && pwd)"
+[ -n "${1:-}" ] && [ -n "${2:-}" ] || fail "Usage: ci-test.sh <release folder> <model cache folder> [<pictures folder>]"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
 release="$(cd "$1" && pwd)"
-mkdir -p "$2"
+mkdir -p "$2" "${3:-${RUNNER_TEMP:?}/pictures}"
 cache="$(cd "$2" && pwd)"
+pictures="$(cd "${3:-$RUNNER_TEMP/pictures}" && pwd)"
 scratch="$(mktemp -d "${RUNNER_TEMP:?}/insa.XXXXXX")"
 
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export INSA_RELEASE_URL="file://$release"
-export INSA_NO_OPEN=1
-
+# Kept from the installers and the app, which would otherwise inherit it.
+token="${GH_TOKEN:-}"
+unset GH_TOKEN
 support="$HOME/Library/Application Support/insa-url"
 app="$HOME/Applications/insa-url.app"
-log="$support/logs/insa-url.log"
-url="http://127.0.0.1:3000"
+shared_app="/Applications/insa-url.app"
+old_url="http://127.0.0.1:3000"
+debug=9333
+server=""
+[ ! -e "$support" ] && [ ! -e "$app" ] && [ ! -e "$shared_app" ] || fail "There is already an insa-url on this computer."
+
+case "$(uname -m)" in
+arm64) arch="arm64" ;;
+*) arch="x64" ;;
+esac
+version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$release/install.sh")"
+[ -n "$version" ] || fail "install.sh has no version."
+
+# What there is to see when something went wrong.
+finish() {
+  local code=$?
+  if [ "$code" != "0" ]; then
+    set +e
+    screencapture -x "$pictures/screen.png"
+    node "$here/cdp.mjs" "$debug" picture "$pictures/page.png"
+    local log
+    for log in "$support/shell/app.log" "$support/logs/update.log" "$support/logs/insa-url.log" "$scratch/releases.log"; do
+      [ -f "$log" ] || continue
+      cp "$log" "$pictures/"
+      printf '\n--- %s ---\n' "$log" >&2
+      tail -n 80 "$log" >&2
+    done
+  fi
+  [ -z "$server" ] || kill "$server" 2>/dev/null
+  exit "$code"
+}
+trap finish EXIT
 
 # Piped, the way a friend runs it.
-install() { /bin/bash <"$release/install.sh" || fail "The installer failed."; }
-control() { /bin/bash "$support/insa.sh" "$@"; }
+install() { INSA_RELEASE_URL="file://${1:-$release}" /bin/bash <"$release/install.sh"; }
+version_of() { tr -d '[:space:]' <"$1/Contents/Resources/payload/VERSION"; }
+signed() { codesign --verify --deep --strict --verbose=2 "$1" || fail "The signature of $1 is not valid."; }
+app_pid() { cat "$support/shell/app.pid" 2>/dev/null || true; }
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 
-wait_ready() {
-  local i
-  for i in $(seq 1 180); do
-    if curl -sf -o /dev/null "$url/api/health"; then return 0; fi
-    sleep 1
+# until_true <seconds> <what was expected> <command...>
+until_true() {
+  local seconds="$1" what="$2" end
+  shift 2
+  end=$((SECONDS + seconds))
+  until "$@" >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$end" ] || fail "$what"
+    sleep 2
   done
-  fail "The app did not answer after three minutes."
 }
 
 nothing_running() {
-  local i port left=""
-  for i in $(seq 1 30); do
-    left="$(pgrep -fl "$support/versions/" || true)"
-    for port in 3000 3010 8210; do
-      left="$left$(lsof -nP -iTCP:$port -sTCP:LISTEN || true)"
+  local port left=""
+  local ports="3000 3010 8210"
+  ports="$ports $(jq -r '.ports // {} | .web, .worker' "$support/shell/settings.json" 2>/dev/null | grep -v null | tr '\n' ' ' || true)"
+  for _ in $(seq 1 30); do
+    left="$(pgrep -fl "insa-url\.app/Contents/|$support/runtime/|$support/versions/" || true)"
+    for port in $ports; do
+      left="$left$(lsof -nP "-iTCP:$port" -sTCP:LISTEN || true)"
     done
     [ -n "$left" ] || return 0
     sleep 1
@@ -55,168 +92,299 @@ nothing_running() {
   fail "Still running: $left"
 }
 
+# ---- the desktop app, through its page
+
+# page <JavaScript> : its value as JSON.
+page() { printf '%s' "$1" | node "$here/cdp.mjs" "$debug" eval; }
+page_true() { [ "$(page "$1")" = "true" ]; }
+get() { page "fetch('$1').then((r) => r.json())"; }
+post() { page "fetch('$1', { method: 'POST', headers: { 'X-Insa': '1' } }).then((r) => r.ok)"; }
+
+# launch <path of the app> : the way Finder opens it, with a door for the test.
+launch() {
+  local name settings=()
+  # Said outright: macOS does not promise that an opened app gets this shell's variables.
+  for name in INSA_UPDATE_SOURCE INSA_RELEASE_URL INSA_NO_OPEN; do
+    [ -z "${!name:-}" ] || settings+=(--env "$name=${!name}")
+  done
+  until_true 30 "macOS did not open $1." open ${settings[@]+"${settings[@]}"} "$1" --args "--remote-debugging-port=$debug" "--remote-allow-origins=*" --use-mock-keychain
+}
+shown() { page_true "document.readyState === 'complete' && window.insa?.platform === 'mac' && document.body.innerText.trim().length > 0"; }
+# wait_ready [seconds]
+wait_ready() {
+  until_true "${1:-240}" "The page did not show." shown
+  until_true 180 "The worker did not answer." page_true "fetch('/api/health').then((r) => r.ok)"
+}
 start() {
-  control start
+  launch "$app"
   wait_ready
 }
-stop() {
-  control stop
+quit() {
+  local pid
+  pid="$(app_pid)"
+  alive "$pid" || fail "The app is not running."
+  # What the menu's Quit does.
+  kill -TERM "$pid"
   nothing_running
 }
 
-job_done() { curl -sf "$url/api/jobs/$1" | jq -e '.status == "done"' >/dev/null; }
+# ---- transcripts
+
+transcribe_page() {
+  local data job state
+  data="$(base64 <"$scratch/clip.aiff" | tr -d '\n')"
+  job="$(page "(async () => {
+    const bytes = Uint8Array.from(atob('$data'), (c) => c.charCodeAt(0));
+    const form = new FormData();
+    form.append('files', new File([bytes], 'clip.aiff'));
+    const answer = await fetch('/api/jobs/upload', { method: 'POST', headers: { 'X-Insa': '1' }, body: form });
+    return (await answer.json()).created[0].id;
+  })()" | jq -er .)" || fail "The clip was not accepted."
+  state=""
+  for _ in $(seq 1 600); do
+    state="$(get "/api/jobs/$job" | jq -r .status)"
+    case "$state" in done | error) break ;; esac
+    sleep 2
+  done
+  [ "$state" = "done" ] || fail "Transcription ended as '$state': $(get "/api/jobs/$job")"
+  printf '%s\n' "$job"
+}
+text_of() { jq -r '[.original[].text] | join(" ")'; }
+# has_transcript <job> : it is there and still says what was spoken.
+has_transcript() {
+  get "/api/jobs/$1/transcript" | text_of | grep -qi fox || fail "The transcript $1 is gone."
+}
+
+keep_model() {
+  if [ -f "$support/models/transcribe/.complete" ] && [ ! -d "$cache/transcribe" ]; then
+    cp -R "$support/models/transcribe" "$cache/"
+  fi
+}
+restore_model() {
+  [ -d "$cache/transcribe" ] || return 0
+  mkdir -p "$support/models"
+  cp -R "$cache/transcribe" "$support/models/"
+}
+
+# ---- releases served from this computer, for updates from inside the app
+
+port=4455
+source="http://127.0.0.1:$port"
+serve_releases() {
+  local site="$scratch/site"
+  mkdir -p "$site/releases" "$site/download/v$version"
+  cp "$release/install.sh" "$release/install.sh.sha256" "$site/download/v$version/"
+  jq -n --arg tag "v$version" --arg base "$source/download/v$version" '{tag_name: $tag, assets: [
+    ("install.sh", "install.sh.sha256") | {name: ., browser_download_url: "\($base)/\(.)"}]}' >"$site/releases/latest"
+  python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >"$scratch/releases.log" 2>&1 &
+  server=$!
+  # Python looks up this computer's name before it answers, which can take a while here.
+  until_true 120 "The test's own releases are not served." curl -sf -o /dev/null "$source/releases/latest"
+}
+
+checked() { page_true "fetch('/api/update').then((r) => r.json()).then((u) => u.state === 'ready' || u.error !== null)"; }
+# Looks for the update and waits until it is downloaded, then asks for the install.
+install_from_app() {
+  post /api/update/check >/dev/null
+  until_true 600 "The check for an update never ended." checked
+  [ "$(get /api/update | jq -r .state)" = "ready" ] || fail "No update was offered: $(get /api/update)"
+  [ "$(post /api/update/install)" = "true" ] || fail "The app refused to install: $(get /api/update)"
+}
+
+# A release whose new version cannot prepare itself, with a checksum that is right.
+make_broken() {
+  local name="insa-url-$version-mac-$arch.tar.gz" tree="$scratch/broken-tree"
+  mkdir -p "$tree" "$scratch/broken"
+  tar -xzf "$release/$name" -C "$tree"
+  printf 'process.exit(1);\n' >"$tree/insa-url.app/Contents/Resources/payload/scripts/setup.mjs"
+  COPYFILE_DISABLE=1 tar -czf "$scratch/broken/$name" -C "$tree" insa-url.app
+  (cd "$scratch/broken" && shasum -a 256 "$name" >"$name.sha256")
+  rm -rf "${tree:?}"
+}
+
+say -o "$scratch/clip.aiff" "The quick brown fox jumps over the lazy dog."
+export INSA_NO_OPEN=1
+
+# ----------------------------------------------------------------------------------------
 
 step "The icon can be read"
 sips -g pixelWidth "$repo/packaging/icons/insa-url.icns" || fail "macOS cannot read the icon."
 nothing_running
 
-step "Install into an empty home folder"
+step "Install from the Terminal into an empty account"
 install
-[ -x "$app/Contents/MacOS/applet" ] || fail "The app was not created."
-sips -g pixelWidth "$app/Contents/Resources/applet.icns" || fail "The app's icon cannot be read."
-codesign --verify --deep "$app" || fail "The app's signature is not valid."
-if [ -d "$cache/transcribe" ]; then
-  mkdir -p "$support/models"
-  cp -R "$cache/transcribe" "$support/models/"
-fi
+[ -x "$app/Contents/MacOS/insa-url" ] || fail "The app was not created."
+signed "$app"
+[ "$(version_of "$app")" = "$version" ] || fail "The wrong version was installed."
+restore_model
 
-step "Start and transcribe a spoken clip"
+step "Start, see the page, transcribe a spoken clip, quit"
 start
-say -o "$scratch/clip.aiff" "The quick brown fox jumps over the lazy dog."
-job="$(curl -sf -H "X-Insa: 1" -F "files=@$scratch/clip.aiff" "$url/api/jobs/upload" | jq -er '.created[0].id')" ||
-  fail "The clip was not accepted."
-state=""
-for _ in $(seq 1 600); do
-  state="$(curl -sf "$url/api/jobs/$job" | jq -r .status)"
-  case "$state" in done | error) break ;; esac
-  sleep 2
-done
-[ "$state" = "done" ] || fail "Transcription ended as '$state': $(curl -s "$url/api/jobs/$job")"
-text="$(curl -sf "$url/api/jobs/$job/transcript" | jq -r '[.original[].text] | join(" ")')"
-printf 'Heard: %s\n' "$text"
-printf '%s' "$text" | grep -qi fox || fail "The transcript does not contain the expected word."
-if [ -f "$support/models/transcribe/.complete" ] && [ ! -d "$cache/transcribe" ]; then
-  cp -R "$support/models/transcribe" "$cache/"
-fi
+node "$here/cdp.mjs" "$debug" picture "$pictures/first-start.png" || true
+job="$(transcribe_page)"
+has_transcript "$job"
+keep_model
+quit
+# Running it must not have written into the signed bundle.
+signed "$app"
 
-step "Stop"
-stop
-
-step "Update while it is running"
+step "Open it again, and a second time while it runs"
 start
-install
-nothing_running
-[ "$(find "$support/versions" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] || fail "Old versions were left behind."
-start
-job_done "$job" || fail "The transcript was lost in the update."
-stop
+has_transcript "$job"
+first="$(app_pid)"
+open "$app"
+sleep 5
+[ "$(app_pid)" = "$first" ] && alive "$first" || fail "Opening it again did not keep the one copy."
+quit
 
-step "A damaged download changes nothing"
-before="$(cat "$support/current")"
+step "A damaged download and a broken build change nothing"
+start
+first="$(app_pid)"
 cp -R "$release" "$scratch/damaged"
 for file in "$scratch"/damaged/*.tar.gz; do echo damaged >>"$file"; done
-if INSA_RELEASE_URL="file://$scratch/damaged" /bin/bash <"$release/install.sh"; then
-  fail "A damaged download was installed."
-fi
-[ "$(cat "$support/current")" = "$before" ] || fail "A damaged download changed the installed version."
+if install "$scratch/damaged"; then fail "A damaged download was installed."; fi
+make_broken
+if install "$scratch/broken"; then fail "A broken build was installed."; fi
+[ "$(version_of "$app")" = "$version" ] && signed "$app" || fail "A failed install changed the app."
+[ "$(app_pid)" = "$first" ] && alive "$first" || fail "A failed install closed the app."
+has_transcript "$job"
+quit
 
-step "The app updates itself"
-version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$release/install.sh")"
-site="$scratch/site"
-mkdir -p "$site/releases" "$site/download/v$version"
-port=4455
-source="http://127.0.0.1:$port"
-cp "$release/install.sh" "$release/install.sh.sha256" "$site/download/v$version/"
-jq -n --arg tag "v$version" --arg base "$source/download/v$version" '{tag_name: $tag, assets: [
-  ("install.sh", "install.sh.sha256") | {name: ., browser_download_url: "\($base)/\(.)"}]}' >"$site/releases/latest"
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >"$scratch/releases.log" 2>&1 &
-server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT
-# Python looks up this computer's name before it answers, which can take a while here.
-for _ in $(seq 1 120); do
-  if curl -sf -o /dev/null "$source/releases/latest"; then break; fi
-  sleep 1
-done
-curl -sf -o /dev/null "$source/releases/latest" || fail "The test's own releases are not served: $(cat "$scratch/releases.log")"
-
-field() { curl -sf "$url/api/update" | jq -r "$1"; }
-send() { curl -sf -X POST -H "X-Insa: 1" "$url/api/update/$1" >/dev/null || fail "The app refused to $1."; }
-# wait_for <jq filter> <what was expected>
-wait_for() {
-  local i
-  for i in $(seq 1 600); do
-    if curl -sf "$url/api/update" 2>/dev/null | jq -e "$1" >/dev/null; then return 0; fi
-    sleep 2
-  done
-  fail "$2: $(curl -s "$url/api/update")"
-}
-# Looks for the update and waits until it is downloaded, or until the app says why not.
-find_update() {
-  send check
-  wait_for '.state == "ready" or .error != null' "The check never ended"
-  [ "$(field .state)" = "ready" ] || fail "No update was offered: $(curl -s "$url/api/update")"
-}
-older() { printf '0.0.1\n' >"$support/versions/$(cat "$support/current")/VERSION"; }
-
+step "The app updates itself: first a damaged download, then a good one"
+serve_releases
 export INSA_UPDATE_SOURCE="$source"
-
-older
+# Makes the installed copy look old. This breaks its seal, which the update replaces.
+printf '0.0.1\n' >"$app/Contents/Resources/payload/VERSION"
 export INSA_RELEASE_URL="file://$scratch/damaged"
-before="$(cat "$support/current")"
 start
-find_update
-send install
-wait_for '.error.code == "update_failed"' "The failed update was not reported"
-[ "$(field .version)" = "0.0.1" ] && [ "$(cat "$support/current")" = "$before" ] ||
-  fail "A failed update changed the installed version."
-job_done "$job" || fail "The old version does not work after a failed update."
-stop
+install_from_app
+until_true 600 "The failed update was not reported." page_true \
+  "fetch('/api/update').then((r) => r.json()).then((u) => u.error?.code === 'update_failed')"
+[ "$(version_of "$app")" = "0.0.1" ] || fail "A failed update changed the installed version."
+has_transcript "$job"
+quit
 
 export INSA_RELEASE_URL="file://$release"
 # Without this the installer opens the app again, as it does for a person.
 unset INSA_NO_OPEN
 start
 export INSA_NO_OPEN=1
-find_update
-runner="$(cat "$support/run/pid")"
-send install
-for _ in $(seq 1 600); do
-  kill -0 "$runner" 2>/dev/null || break
-  sleep 2
-done
-! kill -0 "$runner" 2>/dev/null || fail "The update never closed the old app: $(cat "$support/logs/update.log")"
-wait_for ".version == \"$version\" and .error == null" "The new version did not open"
-job_done "$job" || fail "The transcript was lost in the update."
-pkill -f "$app/Contents/MacOS/applet" || true
-nothing_running
-unset INSA_UPDATE_SOURCE
+first="$(app_pid)"
+ready_lines() { grep -c "Ready\." "$support/shell/app.log" || true; }
+before="$(ready_lines)"
+install_from_app
+reopened() {
+  local pid
+  pid="$(app_pid)"
+  [ "$pid" != "$first" ] && alive "$pid" && [ ! -e "$support/.installing" ]
+}
+until_true 900 "The update did not close the app and open the new one." reopened
+[ "$(version_of "$app")" = "$version" ] || fail "The update did not replace the app."
+# The new copy was opened by the installer, without the test's door: ask its files.
+until_true 120 "The new version did not finish the update." \
+  jq -e '.pending == null and .error == null' "$support/data/update.json"
+ready_again() { [ "$(ready_lines)" -gt "$before" ]; }
+until_true 120 "The new version did not start its servers." ready_again
+quit
+signed "$app"
+unset INSA_UPDATE_SOURCE INSA_RELEASE_URL
 
-step "Open the app, open it again, then quit it"
-open "$app"
-wait_ready
-open "$app"
-sleep 3
-[ "$(pgrep -f "$app/Contents/MacOS/applet" | wc -l | tr -d ' ')" = "1" ] || fail "Expected exactly one copy of the app."
-# The runner may not allow one program to send another a quit request.
-if ! perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application id "com.kagusoftware.insa-url" to quit'; then
-  printf '::warning::Could not ask the app to quit; ended it instead, which tests the watcher.\n'
-  pkill -f "$app/Contents/MacOS/applet" || true
-fi
+step "Uninstall everything"
+/bin/bash "$support/uninstall.sh" --delete-data
+[ ! -e "$support" ] && [ ! -e "$app" ] || fail "Something was left behind."
 nothing_running
+
+step "Install the published 0.1.x and use it"
+# The newest published 0.1.x, so that this keeps meaning the same after 0.2.0 is out.
+releases="$(curl -sfL --retry 3 ${token:+-H "Authorization: Bearer $token"} \
+  "https://api.github.com/repos/KaguSoftware/insta-tcp/releases?per_page=50")" || fail "GitHub's list of releases could not be read."
+tag="$(printf '%s' "$releases" | jq -r '[.[] | select((.draft or .prerelease) | not) | select(.tag_name | startswith("v0.1."))][0].tag_name // empty')"
+[ -n "$tag" ] || fail "There is no published 0.1.x release."
+curl -sfL --retry 3 -o "$scratch/old-install.sh" \
+  "https://github.com/KaguSoftware/insta-tcp/releases/download/$tag/install.sh" || fail "The installer of $tag could not be fetched."
+/bin/bash <"$scratch/old-install.sh" || fail "Installing $tag failed."
+[ -f "$support/insa.sh" ] || fail "$tag did not install as expected."
+restore_model
+
+old_start() {
+  /bin/bash "$support/insa.sh" start
+  until_true 180 "$tag did not answer." curl -sf -o /dev/null "$old_url/api/health"
+}
+old_start
+job="$(curl -sf -H "X-Insa: 1" -F "files=@$scratch/clip.aiff" "$old_url/api/jobs/upload" | jq -er '.created[0].id')" ||
+  fail "$tag did not accept the clip."
+old_done() { curl -sf "$old_url/api/jobs/$job" | jq -e '.status == "done" or .status == "error"'; }
+until_true 1200 "$tag never finished the transcript." old_done
+spoken="$(curl -sf "$old_url/api/jobs/$job/transcript" | text_of)"
+printf '%s' "$spoken" | grep -qi fox || fail "$tag heard: $spoken"
+keep_model
+/bin/bash "$support/insa.sh" stop
+# A paired phone.
+printf '{"enabled":false,"address":null,"network":null,"devices":[{"id":"ci-phone","name":"Test phone","tokenHash":"%064d","pairedAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z"}]}' 0 \
+  >"$support/data/devices.json"
+devices="$(shasum -a 256 "$support/data/devices.json" | awk '{print $1}')"
+models() { (cd "$support/models" && find . -type f -exec stat -f '%N %z %m' {} + | sort); }
+models >"$scratch/models.before"
+
+step "Update $tag to this build"
+export INSA_UPDATE_SOURCE="$source" INSA_RELEASE_URL="file://$release"
+old_start
+if curl -sf "$old_url/api/update" | jq -e .supported >/dev/null 2>&1; then
+  # Its own button, its own helper.
+  curl -sf -X POST -H "X-Insa: 1" "$old_url/api/update/check" >/dev/null || fail "$tag refused to check."
+  old_ready() { curl -sf "$old_url/api/update" | jq -e '.state == "ready"'; }
+  until_true 600 "$tag did not offer the update." old_ready
+  curl -sf -X POST -H "X-Insa: 1" "$old_url/api/update/install" >/dev/null || fail "$tag refused to install."
+else
+  # Versions before 0.1.2 cannot update themselves: the Terminal command does it.
+  INSA_UPDATE=1 /bin/bash <"$release/install.sh" || fail "Updating $tag failed."
+fi
+updated() { [ -f "$app/Contents/Resources/payload/VERSION" ] && [ ! -e "$support/.installing" ] && [ ! -e "$support/insa.sh" ]; }
+until_true 900 "The update from $tag did not finish." updated
+unset INSA_UPDATE_SOURCE INSA_RELEASE_URL
+nothing_running
+[ "$(version_of "$app")" = "$version" ] && signed "$app" || fail "This build is not in place."
+[ ! -e "$support/versions" ] && [ ! -e "$support/current" ] && [ ! -e "$support/run" ] || fail "Files of $tag were left behind."
+[ "$(shasum -a 256 "$support/data/devices.json" | awk '{print $1}')" = "$devices" ] || fail "devices.json changed."
+models >"$scratch/models.after"
+diff "$scratch/models.before" "$scratch/models.after" || fail "The models changed."
+start
+[ "$(get "/api/jobs/$job/transcript" | text_of)" = "$spoken" ] || fail "The transcript of $tag did not survive."
+get /api/remote | jq -e '.devices[0].name == "Test phone"' >/dev/null || fail "The paired phone was forgotten."
+quit
 
 step "Uninstall, keeping transcripts"
 /bin/bash "$support/uninstall.sh" --keep-data
 [ ! -e "$app" ] || fail "The app is still there."
 [ -f "$support/data/insa.db" ] || fail "The transcripts were deleted."
-[ ! -e "$support/versions" ] || fail "Program files were left behind."
+[ ! -e "$support/runtime" ] && [ ! -e "$support/shell" ] || fail "Program files were left behind."
 
-step "Install again, then remove everything"
-install
-start
-job_done "$job" || fail "The kept transcript did not come back."
-stop
+step "Drag the app out of the disk image and open it, with nothing prepared"
+dmg="$release/insa-url-$version-mac-$arch.dmg"
+mkdir -p "$scratch/disk"
+hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$scratch/disk"
+[ -L "$scratch/disk/Applications" ] || fail "The disk image has no link to Applications."
+signed "$scratch/disk/insa-url.app"
+ditto "$scratch/disk/insa-url.app" "$shared_app"
+until_true 60 "The disk image could not be ejected." hdiutil detach "$scratch/disk"
+restore_model
+launch "$shared_app"
+# The app makes the Python environment itself now.
+wait_ready 900
+ls "$support/runtime"/venv-*/.complete >/dev/null || fail "The app did not prepare its environment."
+[ "$(get "/api/jobs/$job/transcript" | text_of)" = "$spoken" ] || fail "The kept transcript did not come back."
+signed "$shared_app"
+
+step "Update from the Terminal while it runs, where it is"
+install | tee "$scratch/update.out" || fail "The installer failed."
+! grep -q "Downloading Python" "$scratch/update.out" || fail "An unchanged environment was downloaded again."
+[ ! -e "$app" ] || fail "A second copy was installed."
+signed "$shared_app"
+nothing_running
+
+step "Remove everything"
 /bin/bash "$support/uninstall.sh" --delete-data
-[ ! -e "$support" ] && [ ! -e "$app" ] || fail "Something was left behind."
+[ ! -e "$support" ] && [ ! -e "$shared_app" ] || fail "Something was left behind."
 nothing_running
 
 printf '\nThe macOS install works.\n'

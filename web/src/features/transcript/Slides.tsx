@@ -19,7 +19,7 @@ function Picture({ src, alt, status }: { src: string; alt: string; status: Job["
       ) : (
         // A local file from the worker; next/image would add nothing.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} loading="lazy" onError={() => setBrokenAt(status)} className="absolute inset-0 size-full object-contain" />
+        <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setBrokenAt(status)} className="absolute inset-0 size-full object-contain" />
       )}
     </div>
   );
@@ -57,7 +57,7 @@ export function Slides({
             data-t={i}
             className="grid scroll-mt-32 gap-4 border-t border-line py-6 first:border-t-0 first:pt-0 sm:grid-cols-[15rem_minmax(0,1fr)] sm:gap-6"
           >
-            <Picture src={api.slideUrl(job.id, i + 1)} alt={`Slide ${i + 1} of ${count}`} status={job.status} />
+            <Picture src={api.slideUrl(job.id, i + 1, job.mediaKey)} alt={`Slide ${i + 1} of ${count}`} status={job.status} />
             {/* Room for a few lines is held on a phone; beside the picture there is room already. */}
             <div className="min-h-36 min-w-0 sm:min-h-0">
               <h2 className="text-sm font-normal tracking-normal text-muted tabular-nums">Slide {i + 1}</h2>

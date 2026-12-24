@@ -8,6 +8,7 @@ import { plainText, toParagraphs, toSentences } from "@/lib/format";
 import { slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
 import type { Job } from "@/lib/types";
+import { transcripts } from "../transcript/cache";
 import { copyText } from "../transcript/clipboard";
 import { HISTORY } from "../shared/nav";
 import { returned } from "./Entry";
@@ -19,8 +20,9 @@ const put = (job: Job) => set((s) => ({ ...s, jobs: { ...s.jobs, [job.id]: job }
 
 const row = (root: ParentNode, id: string) => root.querySelector<HTMLElement>(`[data-row="${id}"]`);
 
-async function text({ id, slides }: Job): Promise<string> {
-  const { original } = await api.transcript(id);
+async function text(job: Job): Promise<string> {
+  const { slides } = job;
+  const { original } = await transcripts.load(job);
   if (slides) return slidesText(original);
   return plainText(toParagraphs(toSentences(original)), false);
 }

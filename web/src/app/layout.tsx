@@ -12,8 +12,8 @@ export const viewport: Viewport = {
   themeColor: "#121211",
 };
 
-// Runs before paint so neither the theme nor the text size ever jumps.
-const settings = `(()=>{var d=document.documentElement,t,n;try{t=localStorage.getItem("theme");n=localStorage.getItem("read-size")}catch{}d.dataset.theme=t==="light"||(t==="system"&&!matchMedia("(prefers-color-scheme: dark)").matches)?"light":"dark";var s=[18,19.5,21,23,25.5][n];if(s)d.style.setProperty("--read-size",s+"px");var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d.dataset.theme==="dark"?"#121211":"#f7f7f5";try{if(localStorage.getItem("side")==="rail")d.dataset.side="rail"}catch{}})()`;
+// Runs before paint so the theme, the text size and the desktop title bar never jump.
+const settings = `(()=>{var d=document.documentElement,t,n;try{t=localStorage.getItem("theme");n=localStorage.getItem("read-size")}catch{}d.dataset.theme=t==="light"||(t==="system"&&!matchMedia("(prefers-color-scheme: dark)").matches)?"light":"dark";var s=[18,19.5,21,23,25.5][n];if(s)d.style.setProperty("--read-size",s+"px");var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d.dataset.theme==="dark"?"#121211":"#f7f7f5";var p=window.insa&&window.insa.platform;if(p)d.dataset.desktop=p;try{if(localStorage.getItem("side")==="rail")d.dataset.side="rail"}catch{}})()`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -24,6 +24,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body>
         <script dangerouslySetInnerHTML={{ __html: settings }} />
+        {/* Moves the desktop window. Not shown anywhere else. */}
+        <div data-titlebar aria-hidden="true" />
         <Shell>{children}</Shell>
       </body>
     </html>

@@ -194,3 +194,43 @@ def test_stats_last_week_includes_exactly_seven_days(empty, monkeypatch):
         add(empty, "done", created_at=now(ago))
     stats = empty.stats()
     assert (stats.transcripts, stats.last_week) == (3, 2)
+
+
+def test_old_rows_get_a_media_key_that_stays(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "old.db")) as old:
+        old.executescript(OLD_JOBS)
+    keys = []
+    for _ in range(2):
+        db = Database(tmp_path / "old.db")
+        db.open()
+        keys.append(db.list_jobs("", 50, 0)[0][0].media_key)
+        db.close()
+    assert keys == ["0", "0"]
+
+
+def test_search_follows_each_job(db):
+    other = "b" * 32
+    db.insert(id=other, kind="file", status="done", title="Zeytin")
+    db.update("a" * 32, title="Portakal")
+    db.update("a" * 32, title="Limon")
+    assert [db.list_jobs(q, 50, 0)[1] for q in ("limon", "portakal", "zeytin")] == [
+        1,
+        0,
+        1,
+    ]
+    db.update(other, deleted_at=0.0)
+    db.erase(other)
+    assert db.conn.execute("SELECT count(*) FROM search").fetchone()[0] == 1
+
+
+def test_busy_queries_stay_on_indexes(db):
+    seen: list[str] = []
+    db.conn.set_trace_callback(seen.append)
+    db.list_jobs("", 50, 0)
+    db.stats()
+    db.snapshot_jobs()
+    db.expired(30)
+    db.conn.set_trace_callback(None)
+    for query in (q for q in seen if q.startswith("SELECT")):
+        for row in db.conn.execute(f"EXPLAIN QUERY PLAN {query}"):
+            assert row["detail"] != "SCAN jobs", query

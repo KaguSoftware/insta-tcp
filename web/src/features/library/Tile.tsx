@@ -5,9 +5,11 @@ import { memo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Icon } from "@/components/icons";
 import { IconButton, Menu, spring } from "@/components/ui";
+import { api } from "@/lib/api";
 import { jobName } from "@/lib/format";
 import { isSending } from "@/lib/store";
 import { Bar } from "../shared/Bar";
+import { usePrefetch } from "../transcript/cache";
 import type { Action } from "./actions";
 import { Details, entryMenu, isRunning, returned, rows, Travels, type EntryProps } from "./Entry";
 
@@ -16,11 +18,12 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
   const reduced = useReducedMotion();
   const still = searching || Boolean(reduced);
   const [item, setItem] = useState<HTMLLIElement | null>(null);
-  const [broken, setBroken] = useState(false);
+  const [broken, setBroken] = useState<string | null>(null);
+  const ahead = usePrefetch(job);
   const name = jobName(job);
   const running = isRunning(job);
   const sending = isSending(job);
-  const pictured = job.hasThumbnail && !broken;
+  const pictured = job.hasThumbnail && broken !== job.mediaKey;
   const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
   const title = (
     <span dir="auto" className="line-clamp-3 text-left font-read text-base leading-[1.25] font-[650] [overflow-wrap:anywhere]">
@@ -44,6 +47,7 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
       exit="gone"
       transition={spring.settle}
       onAnimationComplete={() => returned.delete(job.id)}
+      {...ahead}
       className={`relative aspect-[3/4] overflow-hidden rounded-control bg-fill [content-visibility:auto] ${pictured ? "text-on-picture" : "text-text"}`}
     >
       <Travels name={`cover-${job.id}`} when={names && !sending}>
@@ -53,10 +57,11 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
             // A local file from the worker; next/image would add nothing.
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={`/api/jobs/${job.id}/thumbnail`}
+              src={api.coverUrl(job.id, job.mediaKey, true)}
               alt=""
               loading="lazy"
-              onError={() => setBroken(true)}
+              decoding="async"
+              onError={() => setBroken(job.mediaKey)}
               className="absolute inset-0 size-full object-cover"
             />
           ) : null}

@@ -1,6 +1,6 @@
 # API contract
 
-The browser only talks to Next.js at `http://127.0.0.1:3000`. The route handler `web/src/app/api/[...path]/route.ts` streams `/api/*` to the worker at `http://127.0.0.1:8210/api/*`. JSON is camelCase. Times are ISO 8601 UTC strings; media positions are seconds (float).
+The page only talks to Next.js on 127.0.0.1. The route handler `web/src/app/api/[...path]/route.ts` streams `/api/*` to the worker, also on 127.0.0.1. A development copy uses ports 3000 and 8210 and a browser; the installed app is a desktop app with ports of its own (see Desktop app). Where this file says 3000 or 8210, the installed app's ports apply there. JSON is camelCase. Times are ISO 8601 UTC strings; media positions are seconds (float).
 
 ## Types
 
@@ -23,6 +23,7 @@ interface Job {
   duration: number | null;
   hasThumbnail: boolean;
   hasAudio: boolean;          // audio kept on disk and playable
+  mediaKey: string;           // changes whenever the job's files do; used as ?v= on pictures
   language: string | null;    // ISO 639-1 code detected by Whisper
   device: "cuda" | "cpu" | null;
   translation: "none" | "queued" | "running" | "done" | "error"; // "none" also when language is "en"
@@ -48,8 +49,8 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 |---|---|---|
 | `GET /api/health` | | `{ ok, version, ytDlpVersion, model: { transcribe: ModelState, translate: ModelState } }` |
 | `GET /api/jobs?q=&limit=50&offset=0` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, caption, author, title |
-| `POST /api/jobs` | `{ urls: string[] }` (1 to 50) | 201 `{ created: Job[], rejected: { url, error: ApiError }[] }` |
-| `POST /api/jobs/upload` | multipart, field `files` (repeatable) | 201, same shape; `rejected[].url` is the file name |
+| `POST /api/jobs` | `{ urls: string[], again?: boolean }` (1 to 50) | 201 `{ created: Job[], existing: Job[], rejected: { url, error: ApiError }[] }` |
+| `POST /api/jobs/upload` | multipart, field `files` (repeatable) | 201, same shape; `existing` is always empty and `rejected[].url` is the file name |
 | `GET /api/jobs/{id}` | | `Job` |
 | `GET /api/jobs/{id}/transcript` | | `Transcript`; 409 `not_ready` before `done` |
 | `POST /api/jobs/{id}/cancel` | | `Job` |
@@ -58,8 +59,8 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 | `DELETE /api/jobs/{id}` | | 204; hides the job, files are purged after 30 s |
 | `POST /api/jobs/{id}/restore` | | `Job`; undoes a delete inside that window, else 404 |
 | `GET /api/jobs/{id}/audio` | | audio file, supports Range (206) |
-| `GET /api/jobs/{id}/thumbnail` | | image, or 404 |
-| `GET /api/jobs/{id}/slides/{n}` | | slide `n` (from 1) as a JPEG, or 404 |
+| `GET /api/jobs/{id}/thumbnail?v=&size=small` | | image, or 404. `size=small` is a copy at most 480px wide, made on first use; the original when that fails |
+| `GET /api/jobs/{id}/slides/{n}?v=` | | slide `n` (from 1) as a JPEG, or 404 |
 | `GET /api/jobs/{id}/export?format=txt\|srt\|zip&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt. Slides: `txt` and `zip` (`slide-01.jpg`, ..., and `text.txt`), `srt` is a 400. `zip` is a 400 for anything else |
 | `GET /api/stats` | | `Stats`, see below |
 | `GET /api/events` | | SSE stream |
@@ -70,7 +71,17 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 
 Errors return `{ error: ApiError }` with a 4xx or 5xx status.
 
-A repeated URL creates a new job. A post starts as one job. Its pictures become one slides job and each video with sound a job of its own. When that makes several, the slides come first, the first keeps the id and siblings are added, which arrive as `job` events. In a post that also has pictures, a video without sound counts as a picture: its cover.
+A URL whose post is already in the library, and is finished or still being worked on, does not create a job: the newest such job (the first one, when the post became several) comes back in `existing`, in the order asked. With `again: true` it always creates a new job. Failed, cancelled and deleted jobs do not count, and a `/share/` link is only recognised by the same address, because where it leads is not known until it is fetched. A link written twice in one request is created once and comes back in both lists. A post starts as one job. Its pictures become one slides job and each video with sound a job of its own. When that makes several, the slides come first, the first keeps the id and siblings are added, which arrive as `job` events. In a post that also has pictures, a video without sound counts as a picture: its cover.
+
+## Caching
+
+| Answer | Cache-Control | Why |
+|---|---|---|
+| Thumbnail and slides whose `v` equals the job's current `mediaKey` | `private, max-age=31536000, immutable` | the address changes when the picture does |
+| The same without `v` or with another one, and audio | `private, no-cache` with a strong `ETag`; `If-None-Match` gets a 304 | checked, but not sent again |
+| Everything else under `/api` | `no-store` | live, or private and cheap to ask for |
+
+The gateway turns the first row into the second for phones, so an unpaired phone keeps nothing it may use without asking. The page keeps recently read finished transcripts in memory, limited in number, by job id and `updatedAt`, and drops one when its job is retried, translated, deleted or changes. Small covers live beside the original as `thumbnail-small.jpg` and are deleted with the job's folder. After a delete can no longer be undone, the desktop app empties its picture cache.
 
 ## Server-sent events
 
@@ -114,6 +125,47 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 - Every non-GET request needs the header `X-Insa: 1`. If `Origin` is present it must be `http://127.0.0.1:3000` or `http://localhost:3000`. `Sec-Fetch-Site: cross-site` is refused.
 - The route handler forwards `X-Insa` and `Origin` unchanged and sets the worker's own `Host`.
 - No CORS headers anywhere.
+- When `INSA_APP_KEY` is set, which the desktop app always does, every request to the web server and to the worker needs the header `X-Insa-Key` with that value. Otherwise 403, pages and assets included. The key is random (256 bits) and new at every start. The desktop window adds it to requests for its own address only, the gateway adds it to what it forwards, and the route handler gives it to the worker itself. It never reaches the page's scripts, a phone or a log. So another program's browser window that finds the port is refused.
+
+## Desktop app
+`desktop/` is an Electron app and the only thing the user sees. It has no servers of its own: it starts `scripts/run.mjs app` as a hidden child, with its own executable as Node.js (`ELECTRON_RUN_AS_NODE=1`), and shows the page in one window.
+
+**Environment for `run.mjs app`:** `INSA_HOME`, `INSA_PYTHON` (installed copies), `INSA_APP_PORT` and `INSA_WORKER_PORT` (free ports chosen by the shell from 41000 to 48999 and remembered, so the page keeps its local settings), `INSA_APP_KEY`, and `NODE_COMPILE_CACHE`. `INSA_APP_PORT` is what `proxy.ts` and `security.py` expect in `Host` and `Origin`; without it that is 3000.
+
+**Messages** go over Node's IPC channel, never over text output:
+
+| From | Message | Meaning |
+|---|---|---|
+| runner | `{ type: "web" }` | the page answers and can be shown; the worker may still be starting |
+| runner | `{ type: "ready" }` | the worker answers too |
+| runner | `{ type: "failed", message, reason?: "port" }` | it could not start or it stopped by itself; the runner exits after this. With `reason: "port"` a port was taken, and the shell tries again with others |
+| runner | `{ type: "quit" }` | an update is about to install: the whole app must quit |
+| shell | `{ type: "stop" }` | stop everything and exit |
+
+A closed channel means the other side is gone. The runner then stops everything, and with `INSA_LIFELINE=1` the worker does the same when its standard input closes, so nothing is left running after a crash.
+
+**In the page,** the preload script offers `window.insa`; it is undefined in a browser and on a phone:
+
+```ts
+interface Desktop {
+  platform: "win" | "mac";
+  settings(): Promise<{ closeToTray: boolean; openAtLogin: boolean }>;
+  setSettings(next: Partial<{ closeToTray: boolean; openAtLogin: boolean }>): Promise<{ closeToTray: boolean; openAtLogin: boolean }>;
+  setTheme(theme: "dark" | "light"): void;        // colours the window's own buttons, and the next start
+  onOpen(go: (path: string) => void): () => void; // the shell asks the page to go to "/", "/new" or "/t/<id>"
+}
+```
+
+**Window.** The page draws a strip of 36px at the top (`--titlebar`) that moves the window; the system draws its own window buttons on it. Closing the window keeps the app in the tray or menu bar unless `closeToTray` is off. Opening the app again shows the window that is there. The shell itself listens to `/api/events` for its notifications, the taskbar progress and the tray.
+
+**Files.** Everything the shell keeps is in `<INSA_HOME>/shell/`: `settings.json`, `app.pid`, the browser profile, caches and `app.log`. It holds nothing that cannot be made again.
+
+| | Program | `INSA_HOME` | Python environment |
+|---|---|---|---|
+| Windows | `<home>\app\insa-url.exe` with `web`, `scripts`, `worker`, `bin\uv.exe` beside it | the install folder | `<home>\runtime\<name in app\venv.txt>`, made by the installer |
+| macOS | `insa-url.app` in either Applications folder, with `web`, `scripts`, `worker`, `bin/uv` in `Contents/Resources/payload` | `~/Library/Application Support/insa-url` | `<home>/runtime/venv-<key>`, made by `scripts/setup.mjs` |
+
+`node scripts/setup.mjs` with `INSA_HOME` set makes the macOS environment if it is missing, prints one JSON line per step, `{ "stage": "python" | "packages" | "checking" | "done", "message" }`, and exits 0, or prints `{ "stage": "failed", "message", "hint" }` and exits 1. The app runs it on first launch and shows the steps; `install.sh` runs it before it replaces the app. `<key>` comes from `uv.lock` without this project's own version, the Python version and the architecture, so an update that changes no package downloads nothing.
 
 ## Worker modules
 
@@ -127,7 +179,8 @@ class AppError(Exception): code, message, hint, status
 @dataclass class MediaItem: source_id, index, count, title, author, caption, duration, audio_path, thumbnail_path, slides
                                                                     # slides: list[Path], [] for sound; audio_path is None for slides
 def normalise_url(raw: str) -> str                                  # raises AppError; no network
-def fetch(url: str, dest: Path, on_progress: Callable[[float | None], None], cancelled: Callable[[], bool]) -> list[MediaItem]
+def fetch(url: str, dest: Path, on_progress: Callable[[float | None], None], cancelled: Callable[[], bool],
+          on_sound: Callable[[], None] | None = None) -> list[MediaItem]  # on_sound: about to download a video with sound
 def probe_upload(path: Path, original_name: str) -> MediaItem       # raises AppError
 
 # app/transcribe.py  runs the model in a child process
@@ -135,6 +188,7 @@ def run(audio: Path, task: Literal["transcribe", "translate"], language: str | N
         on_segment: Callable[[Segment], None], on_progress: Callable[[float], None],
         on_info: Callable[[str, str], None],                        # language, device
         cancelled: Callable[[], bool]) -> list[Segment]
+def preload(cancelled: Callable[[], bool]) -> None                  # loads the model while the video is still downloading
 
 # app/slides.py  reads text from pictures on the processor, offline; the model is part of the package
 def run(pictures: list[Path], on_segment: Callable[[Segment], None], on_progress: Callable[[float], None],
@@ -160,11 +214,11 @@ A cancelled call raises `app.errors.Cancelled`.
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
 
 ## Updates
-Only the installed app updates itself, never a development copy. The runner (`scripts/run.mjs` with `scripts/update.mjs`) does the work, because it is what starts and stops everything else. The web server reaches it over a named pipe whose name and key only those two know, the way it reaches the phone gateway.
+Only the installed app updates itself, never a development copy. The runner (`scripts/run.mjs` with `scripts/update.mjs`) does the work, because it is what starts and stops everything else. The desktop app then quits and opens again with it. The web server reaches it over a named pipe whose name and key only those two know, the way it reaches the phone gateway.
 
 - **Check:** shortly after start and then once a day, the runner reads the newest published release of `KaguSoftware/insta-tcp` from GitHub. Drafts and pre-releases do not count. It can be switched off; the choice is kept in `data/update.json`. Being offline is not an error in an automatic check.
 - **Download:** a newer version is fetched to `updates/` over https, from that repository's releases only, and compared with the SHA-256 published beside it. Anything that does not match is deleted.
-- **Install:** only when the user asks, and never while `running` in `Stats` is above 0. The app stops, the installer runs without questions, and the app opens again without opening another browser tab. The old copy stays until the new one has been checked. If it fails, the old version opens again and `error` says so.
+- **Install:** only when the user asks, and never while `running` in `Stats` is above 0. The app quits, the installer runs without questions, and the app opens again. The old copy stays until the new one has been checked. If it fails, the old version opens again and `error` says so.
 - **A phone cannot update the app:** `/api/update*` is refused through the gateway.
 
 | Local only, through 127.0.0.1:3000 | Body | Answer |
@@ -187,7 +241,7 @@ The user's own phone can use the app while this PC does the work. The web server
 - **Warnings.** `warning` says why a phone will probably not get through, or should not be trusted to, on the current network: on Windows an inbound Block rule for the running Node.js on the current profile, then a Public connection profile; on macOS the application firewall when it can be read without administrator rights; then a subnet larger than /22 (likely shared). Tailscale addresses are only checked for a Block rule. It is only read, never changed, and looked up in the background: `checking` is true until the first answer for a network, and the app holds the code back that long.
 - **Pairing:** the app shows a QR code holding `http://<address>:3010/pair#<code>`. The code is random (at least 128 bits), works once, lasts 5 minutes, and stays in the fragment so it never reaches a log. The pairing page posts it and gets a session cookie: random 256-bit token, HttpOnly, SameSite=Strict, 90 days. Only a hash of the token is stored, in `data/devices.json`.
 - **Everything else needs that cookie**, pages and assets included. Without it: the pairing page or 401, with no version, titles or other hints. Failed attempts are rate limited.
-- **Checks:** the Host must be the exact address and port (this stops DNS rebinding); writes need a matching Origin and `X-Insa: 1`. The gateway then rewrites Host and Origin for 127.0.0.1:3000 and strips the cookie. Streaming, uploads and Range requests pass through unbuffered.
+- **Checks:** the Host must be the exact address and port (this stops DNS rebinding); writes need a matching Origin and `X-Insa: 1`. The gateway then adds the app key, rewrites Host and Origin for the web server and strips the cookie. Streaming, uploads and Range requests pass through unbuffered.
 - **A phone cannot manage access:** `/api/remote*` is refused through the gateway.
 
 | Local only, through 127.0.0.1:3000 | Body | Answer |

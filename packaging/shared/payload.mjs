@@ -1,28 +1,19 @@
 // Builds what every installer ships: the app, ready to run, from a copy of the repository.
-//   node packaging/shared/payload.mjs <output folder> [--test-port 3300]
-// Needs node and pnpm. Nothing inside web/ or worker/ is touched.
+//   node packaging/shared/payload.mjs <output folder>
+// Needs node and pnpm. Nothing inside web/ or worker/ is touched. Node.js itself and its
+// licences are not here: they come with the Electron shell that each installer adds.
 import { spawnSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const shared = dirname(fileURLToPath(import.meta.url));
-const repo = join(shared, "..", "..");
+import { repo, scrub } from "./scrub.mjs";
 
-const [outArgument, ...options] = process.argv.slice(2);
-if (!outArgument) throw new Error("Usage: node payload.mjs <output folder> [--test-port N]");
+const shared = join(repo, "packaging", "shared");
+
+const [outArgument] = process.argv.slice(2);
+if (!outArgument) throw new Error("Usage: node payload.mjs <output folder>");
 const out = resolve(outArgument);
-const testPort = options[0] === "--test-port" ? Number(options[1]) : 0;
 
 const stage = join(out, "stage");
 const stageWeb = join(stage, "web");
@@ -44,12 +35,6 @@ const pnpm = (args) =>
 const copy = (from, to, skip = () => false) =>
   cpSync(from, to, { recursive: true, filter: (source) => !skip(basename(source)) });
 
-function patch(file, from, to) {
-  const text = readFileSync(file, "utf8");
-  if (!text.includes(from)) throw new Error(`${basename(file)} no longer contains ${from}`);
-  writeFileSync(file, text.replaceAll(from, to));
-}
-
 rmSync(stage, { recursive: true, force: true });
 rmSync(payload, { recursive: true, force: true });
 mkdirSync(payload, { recursive: true });
@@ -61,14 +46,6 @@ copy(join(repo, "scripts"), join(payload, "scripts"), (name) => name.endsWith(".
 copy(join(repo, "worker", "app"), join(payload, "worker", "app"), (name) => name === "__pycache__");
 for (const name of ["pyproject.toml", "uv.lock"]) {
   cpSync(join(repo, "worker", name), join(payload, "worker", name));
-}
-
-// The app only accepts port 3000. A test build takes another one, to run beside a
-// copy that is in use.
-if (testPort) {
-  patch(join(stageWeb, "src", "proxy.ts"), 'APP_PORT = "3000"', `APP_PORT = "${testPort}"`);
-  patch(join(payload, "scripts", "run.mjs"), ": 3000;", `: ${testPort};`);
-  patch(join(payload, "worker", "app", "security.py"), ":3000", `:${testPort}`);
 }
 
 pnpm(["install", "--frozen-lockfile", "--prefer-offline"]);
@@ -117,7 +94,8 @@ const buildOnly = new Set(["cache", "trace", "trace-build", "diagnostics", "type
 copy(join(stageWeb, ".next"), join(web, ".next"), (name) => buildOnly.has(name) || name.endsWith(".map"));
 for (const folder of needed) {
   // Nested packages are listed on their own when something needs them.
-  const skip = (name) => name === ".bin" || name === "node_modules";
+  // Source maps and type declarations, over 100 MB of them, are for developers only.
+  const skip = (name) => name === ".bin" || name === "node_modules" || /\.(map|d\.[cm]?ts)$/.test(name);
   copy(folder, join(web, relative(stageWeb, folder)), skip);
 }
 if (existsSync(join(stageWeb, "public"))) copy(join(stageWeb, "public"), join(web, "public"));
@@ -129,26 +107,7 @@ const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
 writeFileSync(join(payload, "VERSION"), `${version}\n`);
 
 // --- nothing from this computer may travel with it --------------------------------------
-const spellings = (path) => [path, path.replaceAll("\\", "/"), path.replaceAll("\\", "\\\\")];
-const local = [stageWeb, stage, repo, homedir()].flatMap((path) => spellings(resolve(path)));
-const leaks = [];
-function scrub(folder) {
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    const path = join(folder, entry.name);
-    if (entry.isDirectory()) {
-      scrub(path);
-      continue;
-    }
-    if (!/\.(js|mjs|cjs|json|html|rsc|body|meta|txt|css)$/.test(entry.name)) continue;
-    let text = readFileSync(path, "utf8");
-    const found = local.filter((value) => text.includes(value));
-    if (!found.length) continue;
-    for (const value of found) text = text.replaceAll(value, ".");
-    writeFileSync(path, text);
-    leaks.push(path.slice(payload.length + 1));
-  }
-}
-scrub(payload);
+const leaks = scrub(payload, [stageWeb, stage]);
 if (leaks.length) console.log(`Removed paths of this computer from ${leaks.length} file(s).`);
 rmSync(stage, { recursive: true, force: true });
 console.log(`Payload ready: ${payload}`);

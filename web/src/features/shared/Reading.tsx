@@ -37,15 +37,27 @@ function paint(theme: Theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#121211" : "#f7f7f5");
 }
 
-/** Repaints when the system changes its theme and that is the choice. Mounted once, by the shell. */
+/**
+ * Repaints when the system changes its theme and that is the choice, and keeps the
+ * desktop window's own colours in step with the page. Mounted once, by the shell.
+ */
 export function useSystemTheme() {
   useEffect(() => {
+    const root = document.documentElement;
+    const tell = () => window.insa?.setTheme(root.dataset.theme === "light" ? "light" : "dark");
+    tell();
+    // Watches the page itself, so no way of changing the theme can be missed.
+    const painted = new MutationObserver(tell);
+    painted.observe(root, { attributeFilter: ["data-theme"] });
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {
       if (read("theme") === "system") paint("system");
     };
     system.addEventListener("change", follow);
-    return () => system.removeEventListener("change", follow);
+    return () => {
+      painted.disconnect();
+      system.removeEventListener("change", follow);
+    };
   }, []);
 }
 

@@ -74,7 +74,8 @@ export const api = {
     if (q) query.set("q", q);
     return request<JobList>(`/jobs?${query}`, { signal });
   },
-  create: (urls: string[]) => post<CreateResult>("/jobs", { urls }),
+  /** A post already in the library is not fetched twice, unless `again`. */
+  create: (urls: string[], again?: boolean) => post<CreateResult>("/jobs", { urls, again }),
   upload(files: File[]) {
     const body = new FormData();
     for (const file of files) body.append("files", file);
@@ -88,8 +89,10 @@ export const api = {
   remove: (id: string) => request<void>(job(id), { method: "DELETE" }),
   restore: (id: string) => post<Job>(`${job(id)}/restore`),
   audioUrl: (id: string) => `/api${job(id)}/audio`,
+  // `v` is the job's mediaKey: with it the browser may keep a picture for good.
+  coverUrl: (id: string, v: string, small = false) => `/api${job(id)}/thumbnail?v=${encodeURIComponent(v)}${small ? "&size=small" : ""}`,
   /** Slides are counted from 1. */
-  slideUrl: (id: string, n: number) => `/api${job(id)}/slides/${n}`,
+  slideUrl: (id: string, n: number, v: string) => `/api${job(id)}/slides/${n}?v=${encodeURIComponent(v)}`,
   exportUrl: (id: string, format: "txt" | "srt" | "zip", lang: TranscriptLang, times: boolean) =>
     `/api${job(id)}/export?format=${format}&lang=${lang}&timestamps=${times ? 1 : 0}`,
 };

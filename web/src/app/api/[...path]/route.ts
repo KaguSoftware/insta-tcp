@@ -50,7 +50,7 @@ const RESPONSE_HEADERS = [
 function failure(status: number, code: string, message: string, hint: string) {
   return Response.json(
     { error: { code, message, hint } },
-    { status, headers: securityHeaders },
+    { status, headers: { ...securityHeaders, "Cache-Control": "no-store" } },
   );
 }
 
@@ -60,6 +60,8 @@ function forwardedHeaders(request: Request): Record<string, string> {
     const value = request.headers.get(name);
     if (value !== null) headers[name] = value;
   }
+  // Ours to give, whatever the request carried: reject() has already checked it.
+  if (process.env.INSA_APP_KEY) headers["x-insa-key"] = process.env.INSA_APP_KEY;
   // The worker only knows the real port. reject() has already vetted the origin, so
   // a development server on another port may speak for it.
   if (process.env.NODE_ENV === "development" && headers.origin) {
@@ -99,7 +101,10 @@ function send(request: Request, path: string): Promise<IncomingMessage> {
 
 async function forward(request: Request): Promise<Response> {
   const refused = reject(request);
-  if (refused) return refused;
+  if (refused) {
+    refused.headers.set("cache-control", "no-store");
+    return refused;
+  }
 
   const { pathname, search } = new URL(request.url);
   if (!SAFE_PATH.test(pathname)) {
@@ -118,7 +123,8 @@ async function forward(request: Request): Promise<Response> {
     );
   }
 
-  const headers = new Headers(securityHeaders);
+  // The worker says what may be kept (CONTRACT.md, Caching); without its word, nothing.
+  const headers = new Headers({ ...securityHeaders, "Cache-Control": "no-store" });
   for (const name of RESPONSE_HEADERS) {
     const value = upstream.headers[name];
     if (typeof value === "string") headers.set(name, value);

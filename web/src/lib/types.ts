@@ -55,6 +55,8 @@ export interface Job {
   duration: number | null;
   hasThumbnail: boolean;
   hasAudio: boolean;
+  /** Changes whenever the job's files do. Goes on picture addresses as `v`. */
+  mediaKey: string;
   language: string | null;
   device: "cuda" | "cpu" | null;
   translation: TranslationStatus;
@@ -87,6 +89,8 @@ export interface Transcript {
 
 export interface CreateResult {
   created: Job[];
+  /** Already in the library, so nothing new was started. */
+  existing: Job[];
   rejected: { url: string; error: ApiError }[];
 }
 
@@ -114,6 +118,28 @@ export interface Update {
   progress: number | null;
   checkedAt: string | null;
   error: ApiError | null;
+}
+
+export interface DesktopSettings {
+  /** Closing the window keeps the app in the tray or menu bar. */
+  closeToTray: boolean;
+  openAtLogin: boolean;
+}
+
+/** What the desktop window offers the page (CONTRACT.md). Undefined in a browser and on a phone. */
+export interface Desktop {
+  platform: "win" | "mac";
+  settings(): Promise<DesktopSettings>;
+  setSettings(next: Partial<DesktopSettings>): Promise<DesktopSettings>;
+  setTheme(theme: "dark" | "light"): void;
+  /** Called when the shell wants the page to go somewhere. Returns an undo. */
+  onOpen(go: (path: string) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    insa?: Desktop;
+  }
 }
 
 export type ModelStates = Record<ModelName, ModelState>;

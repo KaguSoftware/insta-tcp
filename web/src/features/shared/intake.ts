@@ -1,6 +1,6 @@
-import { api, toApiError } from "@/lib/api";
+import { api, ApiFailure, toApiError } from "@/lib/api";
 import { instagramLinks } from "@/lib/format";
-import { getState, SENDING, set, upsert } from "@/lib/store";
+import { getState, SENDING, set, upsert, whenReady } from "@/lib/store";
 import type { CreateResult, Job } from "@/lib/types";
 
 function explain(rejected: CreateResult["rejected"], noun: string): string | null {
@@ -35,6 +35,7 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
     duration: null,
     hasThumbnail: false,
     hasAudio: false,
+    mediaKey: "",
     language: null,
     device: null,
     translation: "none",
@@ -51,21 +52,44 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
 /** Puts links back in the field, ahead of anything typed since. */
 const giveBack = (urls: string[]) => [...urls, getState().draft.trim()].filter(Boolean).join("\n");
 
-export async function addLinks(urls: string[]): Promise<string | null> {
+export interface Added {
+  /** The job to open, when exactly one link went in. */
+  open: string | null;
+  /** Set when that one link was already in the library. */
+  existing: Job | null;
+  /** How many of several links were already there. */
+  repeats: number;
+}
+
+export async function addLinks(urls: string[]): Promise<Added> {
   const withdraw = standIns(urls.filter((url) => instagramLinks(url).length).map((url) => ({ kind: "instagram", url, title: null })));
   set({ notice: null, draft: "" });
   try {
+    // Just after the app starts, the worker may still be on its way.
+    await whenReady();
     const result = await api.create(urls);
     withdraw();
-    upsert(...result.created);
+    upsert(...result.created, ...result.existing);
     set({ draft: giveBack(result.rejected.map((r) => r.url)), notice: explain(result.rejected, "link") });
-    return only(result);
+    // A link written twice comes back as both; it was not there before.
+    const repeats = result.existing.filter((job) => !result.created.some((made) => made.id === job.id));
+    if (urls.length > 1) return { open: null, existing: null, repeats: repeats.length };
+    const existing = repeats[0] ?? null;
+    return { open: existing?.id ?? only(result), existing, repeats: 0 };
   } catch (cause) {
     withdraw();
     const { message, hint } = toApiError(cause);
     set({ draft: giveBack(urls), notice: `${message} ${hint}` });
-    return null;
+    return { open: null, existing: null, repeats: 0 };
   }
+}
+
+/** A new job for a post the library already has. Returns its id. */
+export async function transcribeAgain(url: string): Promise<string | null> {
+  const { created, rejected } = await api.create([url], true);
+  if (rejected.length) throw new ApiFailure(rejected[0].error);
+  upsert(...created);
+  return created[0]?.id ?? null;
 }
 
 export async function addFiles(files: File[]): Promise<string | null> {
@@ -73,6 +97,7 @@ export async function addFiles(files: File[]): Promise<string | null> {
   const withdraw = standIns(files.map((file) => ({ kind: "file", url: null, title: file.name })));
   set({ notice: null, adding: getState().adding + files.length });
   try {
+    await whenReady();
     const result = await api.upload(files);
     withdraw();
     upsert(...result.created);
@@ -94,7 +119,7 @@ export async function pasteLink(): Promise<boolean> {
   try {
     text = await navigator.clipboard.readText();
   } catch {
-    set({ notice: "The browser would not share the clipboard. Click the field and press Ctrl V." });
+    set({ notice: "The clipboard could not be read. Click the field and press Ctrl V." });
     return false;
   }
   const links = instagramLinks(text);

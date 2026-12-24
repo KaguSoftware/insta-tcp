@@ -136,7 +136,7 @@ export function Sheet({ open, onOpenChange, title, description, children, classN
               "after:absolute after:bg-surface",
               left
                 ? "inset-y-0 left-0 w-[min(20rem,calc(100vw-3rem))] pl-[env(safe-area-inset-left)] after:inset-y-0 after:right-full after:w-48"
-                : "inset-x-0 bottom-0 mx-auto max-h-[85dvh] w-full max-w-xl rounded-t-sheet after:inset-x-0 after:top-full after:h-48",
+                : "inset-x-0 bottom-0 mx-auto max-h-[min(85dvh,calc(100dvh-var(--titlebar,0px)-1rem))] w-full max-w-xl rounded-t-sheet after:inset-x-0 after:top-full after:h-48",
               className,
             )}
           >
@@ -147,7 +147,7 @@ export function Sheet({ open, onOpenChange, title, description, children, classN
               onPointerCancel={onPointerUp}
               className={cn(
                 "shrink-0 cursor-grab select-none px-5 pb-3 active:cursor-grabbing",
-                left ? "touch-pan-y pt-[max(0.75rem,env(safe-area-inset-top))]" : "touch-none pt-2.5",
+                left ? "touch-pan-y pt-[max(0.75rem,env(safe-area-inset-top),var(--titlebar,0px))]" : "touch-none pt-2.5",
               )}
             >
               {left ? null : <span aria-hidden className="mx-auto mb-2 block h-1 w-9 rounded-full bg-muted opacity-35" />}

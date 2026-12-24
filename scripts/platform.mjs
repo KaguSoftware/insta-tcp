@@ -6,7 +6,8 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const run = (command, args) => spawnSync(command, args, { encoding: "utf8" }).stdout ?? "";
+// Hidden, or each command would flash a console window when run from the desktop app.
+const run = (command, args) => spawnSync(command, args, { encoding: "utf8", windowsHide: true }).stdout ?? "";
 // For the gateway, which must not stall its connections while a command runs.
 const runLater = (command, args, timeout = 3000) =>
   new Promise((done) => execFile(command, args, { timeout, windowsHide: true }, (_, out) => done(String(out ?? ""))));
@@ -37,7 +38,7 @@ export function openCommand(url, platform = process.platform) {
 export const needsShell = (command, platform = process.platform) =>
   isWindows(platform) && (command === "pnpm" || command === "corepack");
 
-/** What the window is called while the app runs. launch.cmd starts with the same words. */
+/** What the window of a development copy is called while the app runs. */
 export const windowTitle = "insa-url - close this window to stop it";
 
 /**
@@ -236,7 +237,7 @@ async function windowsWarning(address, tailscale, { exec, program, env }) {
   if (blocked(found, program, env)) {
     return warning(
       "Windows Firewall is blocking phones from reaching insa-url.",
-      "In Windows Security, open Firewall & network protection, then Allow an app through firewall, and allow Node.js for this kind of network." +
+      "In Windows Security, open Firewall & network protection, then Allow an app through firewall, and allow insa-url for this kind of network." +
         (tailscale ? "" : " If others share this network, use Tailscale instead."),
     );
   }
@@ -257,7 +258,7 @@ async function macWarning(exec, program) {
   }
   return warning(
     "The macOS firewall is blocking phones from reaching insa-url.",
-    "In System Settings, open Network, Firewall, Options, and allow incoming connections for node.",
+    "In System Settings, open Network, Firewall, Options, and allow incoming connections for insa-url.",
   );
 }
 

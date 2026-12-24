@@ -1,5 +1,5 @@
 # Clicks through the real setup and uninstall windows, the way a person would, and takes
-# pictures of them. For a throwaway GitHub runner only: it installs to the normal place.
+# pictures of them and of the app. For a throwaway GitHub runner only: it installs to the normal place.
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\test-window.ps1 -Pictures <folder>
 [CmdletBinding()]
 param(
@@ -14,7 +14,6 @@ if (-not $Exe) { $Exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'out\window
 $install = Join-Path $env:LOCALAPPDATA 'insa-url'
 $startMenu = [Environment]::GetFolderPath('Programs')
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\insa-url'
-$health = 'http://127.0.0.1:3000/api/health'
 New-Item -ItemType Directory -Force -Path $Pictures | Out-Null
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type -Namespace Insa -Name Mouse -MemberDefinition @'
@@ -46,7 +45,7 @@ function Fail($what) {
     }
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'insa-url' } |
         ForEach-Object { Write-Host "  running: $($_.ProcessId) $($_.CommandLine)" }
-    Get-Content -LiteralPath "$install\setup.log" -Tail 40 -ErrorAction SilentlyContinue | Out-Host
+    Get-Content -LiteralPath "$install\setup.log", "$install\shell\app.log" -Tail 40 -ErrorAction SilentlyContinue | Out-Host
     throw $what
 }
 
@@ -112,8 +111,12 @@ Write-Host '== set up again and open the app from the window'
 Start-Process -FilePath $Exe
 $null = Wait-For 'the setup window is visible' 120 { Find-Window $setup }
 Click $setup 'Open insa-url' 900
-$null = Wait-For 'the app answers' 180 { (Invoke-RestMethod -Uri $health -TimeoutSec 5).ok }
-Start-Sleep -Seconds 5
+$null = Wait-For 'the app opens its window' 180 {
+    Get-Process -Name insa-url -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and "$($_.Path)".StartsWith("$install\") }
+}
+# Time for the page to appear, for the picture.
+Start-Sleep -Seconds 15
 Save-Picture 'app'
 
 Write-Host '== update while it runs'
