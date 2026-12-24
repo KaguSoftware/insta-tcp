@@ -132,6 +132,12 @@ jq -n --arg tag "v$version" --arg base "$source/download/v$version" '{tag_name: 
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >"$scratch/releases.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
+# Python looks up this computer's name before it answers, which can take a while here.
+for _ in $(seq 1 120); do
+  if curl -sf -o /dev/null "$source/releases/latest"; then break; fi
+  sleep 1
+done
+curl -sf -o /dev/null "$source/releases/latest" || fail "The test's own releases are not served: $(cat "$scratch/releases.log")"
 
 field() { curl -sf "$url/api/update" | jq -r "$1"; }
 send() { curl -sf -X POST -H "X-Insa: 1" "$url/api/update/$1" >/dev/null || fail "The app refused to $1."; }
@@ -144,6 +150,12 @@ wait_for() {
   done
   fail "$2: $(curl -s "$url/api/update")"
 }
+# Looks for the update and waits until it is downloaded, or until the app says why not.
+find_update() {
+  send check
+  wait_for '.state == "ready" or .error != null' "The check never ended"
+  [ "$(field .state)" = "ready" ] || fail "No update was offered: $(curl -s "$url/api/update")"
+}
 older() { printf '0.0.1\n' >"$support/versions/$(cat "$support/current")/VERSION"; }
 
 export INSA_UPDATE_SOURCE="$source"
@@ -152,8 +164,7 @@ older
 export INSA_RELEASE_URL="file://$scratch/damaged"
 before="$(cat "$support/current")"
 start
-send check
-wait_for '.state == "ready"' "No update was offered"
+find_update
 send install
 wait_for '.error.code == "update_failed"' "The failed update was not reported"
 [ "$(field .version)" = "0.0.1" ] && [ "$(cat "$support/current")" = "$before" ] ||
@@ -166,8 +177,7 @@ export INSA_RELEASE_URL="file://$release"
 unset INSA_NO_OPEN
 start
 export INSA_NO_OPEN=1
-send check
-wait_for '.state == "ready"' "No update was offered"
+find_update
 runner="$(cat "$support/run/pid")"
 send install
 for _ in $(seq 1 600); do
