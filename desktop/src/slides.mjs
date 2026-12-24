@@ -16,9 +16,3 @@ export function slideFiles(home, id) {
     return [];
   }
 }
-
-const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-/** The property list macOS keeps copied files in. */
-export const filesPlist = (paths) =>
-  `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><array>${paths.map((path) => `<string>${escape(path)}</string>`).join("")}</array></plist>`;

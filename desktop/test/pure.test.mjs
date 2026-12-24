@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { MIN, restoreBounds } from "../src/bounds.mjs";
+import { copyCommand } from "../src/clipboard.mjs";
 import { createParser, watchEvents } from "../src/events.mjs";
 import * as guards from "../src/guards.mjs";
 import { createLog } from "../src/log.mjs";
@@ -14,7 +15,7 @@ import { createTracker } from "../src/notify.mjs";
 import { layout, runnerEnv, windowsPython } from "../src/paths.mjs";
 import { choosePorts, isFree } from "../src/ports.mjs";
 import { createSettings, DEFAULTS } from "../src/settings.mjs";
-import { filesPlist, slideFiles } from "../src/slides.mjs";
+import { slideFiles } from "../src/slides.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "insa-shell-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -32,8 +33,13 @@ test("a post's pictures are found in order, and nothing outside its folder", () 
   for (const other of ["f".repeat(32), `../media/${id}`, `${id}/..`, "", null, [id]]) assert.deepEqual(slideFiles(folder, other), []);
 });
 
-test("copied paths are escaped for macOS", () => {
-  assert.match(filesPlist(["/a & b/<1>.jpg", "/c.jpg"]), /<array><string>\/a &amp; b\/&lt;1&gt;\.jpg<\/string><string>\/c\.jpg<\/string><\/array>/);
+test("paths to copy are never part of the command", () => {
+  const paths = ["/a/it's $(x).jpg", "/b/2.jpg"];
+  const mac = copyCommand(paths, "darwin", {});
+  assert.deepEqual(mac.args.slice(-2), paths);
+  const win = copyCommand(paths, "win32", {});
+  assert.deepEqual(win.extra, { INSA_FILES: paths.join("\n") });
+  for (const code of [mac.args[3], ...win.args]) assert.ok(!code.includes("it's"));
 });
 
 test("only the app's own address is the app", () => {

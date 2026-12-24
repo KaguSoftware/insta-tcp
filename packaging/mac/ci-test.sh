@@ -230,8 +230,9 @@ mkdir -p "$slides"
 for number in 10 2 1; do printf picture >"$slides/slide-$number.jpg"; done
 page_true "window.insa.copySlides('0123456789abcdef0123456789abcdef')" || fail "The pictures were not copied."
 copied="$(osascript -l JavaScript -e 'ObjC.import("AppKit");
-  const urls = $.NSPasteboard.generalPasteboard.readObjectsForClassesOptions($([$.NSURL]), $());
-  ObjC.unwrap(urls).map((url) => ObjC.unwrap(url.lastPathComponent)).join(" ")')"
+  const items = $.NSPasteboard.generalPasteboard.pasteboardItems;
+  Array.from({ length: Number(items.count) }, (_, n) =>
+    $.NSURL.URLWithString(items.objectAtIndex(n).stringForType("public.file-url")).filePathURL.lastPathComponent.js).join(" ")')"
 [ "$copied" = "slide-1.jpg slide-2.jpg slide-10.jpg" ] || fail "The clipboard holds: $copied"
 rm -rf "${slides:?}"
 quit

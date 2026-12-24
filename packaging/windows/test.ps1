@@ -431,8 +431,9 @@ try {
         New-Item -ItemType Directory -Force -Path $slides | Out-Null
         foreach ($number in 10, 2, 1) { Write-Text (Join-Path $slides "slide-$number.jpg") 'picture' }
         $said = Page "window.insa.copySlides('0123456789abcdef0123456789abcdef')"
-        $files = powershell.exe -NoProfile -STA -Command '(Get-Clipboard -Format FileDropList).Name -join " "'
-        Check "Images for a chat copies the files in order ($files)" ($said -and "$files" -eq 'slide-1.jpg slide-2.jpg slide-10.jpg')
+        # Not named after a parameter of this script: PowerShell would take it for the same one.
+        $pasted = (powershell.exe -NoProfile -STA -Command '(Get-Clipboard -Format FileDropList).Name') -join ' '
+        Check "Images for a chat copies the files in order ($pasted)" ($said -and $pasted -eq 'slide-1.jpg slide-2.jpg slide-10.jpg')
         Remove-Item -Recurse -Force -LiteralPath $slides
     }
 
