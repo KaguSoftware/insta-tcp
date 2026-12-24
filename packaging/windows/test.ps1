@@ -23,6 +23,10 @@ $env:PATH = "$system;$env:SystemRoot;$system\WindowsPowerShell\v1.0"
 $env:INSA_NO_OPEN = '1'
 $env:INSA_WORKER_PORT = "$WorkerPort"
 $offline = [bool]$UvCache
+# TEMP can be a short name like RUNNER~1. Processes report the full one, and Stop-App
+# compares the two; a folder that exists is needed to look the full name up.
+New-Item -ItemType Directory -Force -Path $Root | Out-Null
+$Root = [IO.Path]::GetFullPath($Root)
 $install = Join-Path $Root 'install here'    # a space, to catch quoting mistakes
 $startMenu = Join-Path $Root 'startmenu'
 $key = 'insa-url-test'
@@ -87,6 +91,7 @@ function Stop-App {
     foreach ($attempt in 1..40) {
         try { $null = Get-Json '/api/health'; Start-Sleep -Milliseconds 250 } catch { return }
     }
+    Check 'the app stops' $false    # whatever comes next would be about this one
 }
 
 # Text without a byte order mark, which JSON and checksum readers would choke on.
@@ -136,7 +141,6 @@ function Update-App {
 try { $null = Get-Json '/api/health'; throw "Something already runs on port $Port" } catch [Net.WebException] { }
 
 try {
-    New-Item -ItemType Directory -Force -Path $Root | Out-Null
     $outside = Join-Path $Root 'outside'
     New-Item -ItemType Directory -Force -Path $outside | Out-Null
     Set-Content -LiteralPath (Join-Path $outside 'keep.txt') -Value 'keep'
