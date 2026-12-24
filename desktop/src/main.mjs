@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createBackend } from "./backend.mjs";
+import { copyFiles } from "./clipboard.mjs";
+import { slideFiles } from "./slides.mjs";
 import { watchEvents } from "./events.mjs";
 import { prepareEnvironment } from "./firstrun.mjs";
 import { isApp } from "./guards.mjs";
@@ -285,6 +287,7 @@ function boot() {
     }
     return current();
   });
+  ipcMain.handle("insa:copy-slides", (event, id) => (fromApp(event) ? copyFiles(slideFiles(places.home, id)) : false));
   ipcMain.on("insa:theme", (event, theme) => {
     if (fromApp(event) && (theme === "dark" || theme === "light")) view.setTheme(theme);
   });

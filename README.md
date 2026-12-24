@@ -166,10 +166,11 @@ For a carousel, **Copy** asks what you want:
 
 | Choice | What one paste gives you |
 |---|---|
-| With images | every slide's picture, each followed by its text |
+| Images for a chat | every slide as an image file, for apps such as Claude, ChatGPT, WhatsApp and Discord |
+| Images and text for a document | every slide's picture, each followed by its text, for apps such as Word and Google Docs |
 | Text only | the text of every slide |
 
-Word takes the pictures and the text in one paste. Apps that only accept plain text, which includes many chat boxes, take the text alone. For those, **Export** has **Images and text (ZIP)**, with one `.jpg` per slide and a `text.txt`.
+Chats take pictures as files and ignore everything else copied with them, so the text is not included there: copy it separately if you need it. On your phone the choices are **With images** and **Text only**. **Export** also has **Images and text (ZIP)**, with one `.jpg` per slide and a `text.txt`.
 
 ## Using it from your phone
 

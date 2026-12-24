@@ -28,6 +28,7 @@ if (location.protocol === "file:") {
         openAtLogin: next?.openAtLogin,
       }),
     setTheme: (theme) => ipcRenderer.send("insa:theme", theme),
+    copySlides: (id) => ipcRenderer.invoke("insa:copy-slides", id),
     onOpen(go) {
       listeners.add(go);
       if (waiting) {

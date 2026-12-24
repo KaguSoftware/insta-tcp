@@ -426,6 +426,14 @@ try {
             if ("$now" -match 'words') { $true }
         }
         Check 'Copy puts the transcript on the clipboard' ([bool]$copied)
+
+        $slides = Join-Path $install 'data\media\0123456789abcdef0123456789abcdef'
+        New-Item -ItemType Directory -Force -Path $slides | Out-Null
+        foreach ($number in 10, 2, 1) { Write-Text (Join-Path $slides "slide-$number.jpg") 'picture' }
+        $said = Page "window.insa.copySlides('0123456789abcdef0123456789abcdef')"
+        $files = powershell.exe -NoProfile -STA -Command '(Get-Clipboard -Format FileDropList).Name -join " "'
+        Check "Images for a chat copies the files in order ($files)" ($said -and "$files" -eq 'slide-1.jpg slide-2.jpg slide-10.jpg')
+        Remove-Item -Recurse -Force -LiteralPath $slides
     }
 
     Write-Host '== quit, then open again'

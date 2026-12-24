@@ -224,6 +224,16 @@ node "$here/cdp.mjs" "$debug" picture "$pictures/first-start.png" || true
 job="$(transcribe_page)"
 has_transcript "$job"
 keep_model
+# Images for a chat: the files themselves, in the order of the post.
+slides="$support/data/media/0123456789abcdef0123456789abcdef"
+mkdir -p "$slides"
+for number in 10 2 1; do printf picture >"$slides/slide-$number.jpg"; done
+page_true "window.insa.copySlides('0123456789abcdef0123456789abcdef')" || fail "The pictures were not copied."
+copied="$(osascript -l JavaScript -e 'ObjC.import("AppKit");
+  const urls = $.NSPasteboard.generalPasteboard.readObjectsForClassesOptions($([$.NSURL]), $());
+  ObjC.unwrap(urls).map((url) => ObjC.unwrap(url.lastPathComponent)).join(" ")')"
+[ "$copied" = "slide-1.jpg slide-2.jpg slide-10.jpg" ] || fail "The clipboard holds: $copied"
+rm -rf "${slides:?}"
 quit
 # Running it must not have written into the signed bundle.
 signed "$app"

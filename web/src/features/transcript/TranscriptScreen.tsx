@@ -323,6 +323,16 @@ function Reader({ job }: { job: Job }) {
     }
   };
 
+  const copyFiles = async () => {
+    if (copying) return;
+    setCopying(true);
+    setCopied(false);
+    const done = await window.insa!.copySlides(job.id).catch(() => false);
+    setCopying(false);
+    if (done) setCopied(true);
+    else toast({ title: "Could not copy the images.", description: "Try again, or export them.", tone: "danger" });
+  };
+
   const save = (format: "txt" | "srt" | "zip", stamped: boolean) => {
     const a = document.createElement("a");
     a.href = api.exportUrl(job.id, format, lang, stamped);
@@ -525,7 +535,13 @@ function Reader({ job }: { job: Job }) {
                     tooltip={{ content: "Copy the slides", shortcut: keyLabel("copy") }}
                     trigger={copyButton}
                     items={[
-                      { label: "With images", icon: "images", onSelect: () => void copyWithImages() },
+                      // Chats take pictures as files, which only the desktop app can copy.
+                      ...(window.insa
+                        ? [
+                            { label: "Images for a chat", icon: "images" as const, onSelect: () => void copyFiles() },
+                            { label: "Images and text for a document", icon: "page" as const, onSelect: () => void copyWithImages() },
+                          ]
+                        : [{ label: "With images", icon: "images" as const, onSelect: () => void copyWithImages() }]),
                       { label: "Text only", icon: "lines", onSelect: () => void copy() },
                     ]}
                   />

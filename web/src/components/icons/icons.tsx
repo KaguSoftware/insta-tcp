@@ -127,6 +127,7 @@ export const glyphs = {
       </>
     ),
   },
+  page: { line: <path d="M13.5 4H8a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 8 20h8a1.5 1.5 0 0 0 1.5-1.5V8ZM13.5 4v4h4M9.5 12.5h5M9.5 16h5" /> },
   lines: { line: <path d="M5 7h14M5 12h14M5 17h9" /> },
   more: {
     line: (

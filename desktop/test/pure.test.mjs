@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { createTracker } from "../src/notify.mjs";
 import { layout, runnerEnv, windowsPython } from "../src/paths.mjs";
 import { choosePorts, isFree } from "../src/ports.mjs";
 import { createSettings, DEFAULTS } from "../src/settings.mjs";
+import { filesPlist, slideFiles } from "../src/slides.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "insa-shell-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -21,6 +22,19 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 const port = 41234;
 const app = `http://localhost:${port}`;
 const startDir = join(folder, "start");
+
+test("a post's pictures are found in order, and nothing outside its folder", () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  const media = join(folder, "data", "media", id);
+  mkdirSync(media, { recursive: true });
+  for (const name of ["slide-10.jpg", "slide-2.jpg", "slide-1.jpg", "thumbnail.jpg", "slide-1.small.jpg", "slide-x.jpg"]) writeFileSync(join(media, name), "");
+  assert.deepEqual(slideFiles(folder, id), ["slide-1.jpg", "slide-2.jpg", "slide-10.jpg"].map((name) => join(media, name)));
+  for (const other of ["f".repeat(32), `../media/${id}`, `${id}/..`, "", null, [id]]) assert.deepEqual(slideFiles(folder, other), []);
+});
+
+test("copied paths are escaped for macOS", () => {
+  assert.match(filesPlist(["/a & b/<1>.jpg", "/c.jpg"]), /<array><string>\/a &amp; b\/&lt;1&gt;\.jpg<\/string><string>\/c\.jpg<\/string><\/array>/);
+});
 
 test("only the app's own address is the app", () => {
   assert.ok(guards.isApp(`${app}/t/abc?x=1`, port));

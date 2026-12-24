@@ -134,6 +134,8 @@ export interface Desktop {
   setTheme(theme: "dark" | "light"): void;
   /** Called when the shell wants the page to go somewhere. Returns an undo. */
   onOpen(go: (path: string) => void): () => void;
+  /** Copies the slides' picture files. False when that did not work. */
+  copySlides(id: string): Promise<boolean>;
 }
 
 declare global {

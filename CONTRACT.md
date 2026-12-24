@@ -153,8 +153,11 @@ interface Desktop {
   setSettings(next: Partial<{ closeToTray: boolean; openAtLogin: boolean }>): Promise<{ closeToTray: boolean; openAtLogin: boolean }>;
   setTheme(theme: "dark" | "light"): void;        // colours the window's own buttons, and the next start
   onOpen(go: (path: string) => void): () => void; // the shell asks the page to go to "/", "/new" or "/t/<id>"
+  copySlides(id: string): Promise<boolean>;       // puts the slides' picture files on the clipboard, in order
 }
 ```
+
+`copySlides` is for chats: they take pictures as files, and ignore the ones inside formatted text. A web page that is given files sees nothing else on the clipboard, so the words are not included. It answers false when there are no pictures or the system refused.
 
 **Window.** The page draws a strip of 36px at the top (`--titlebar`) that moves the window; the system draws its own window buttons on it. Closing the window keeps the app in the tray or menu bar unless `closeToTray` is off. Opening the app again shows the window that is there. The shell itself listens to `/api/events` for its notifications, the taskbar progress and the tray.
 
