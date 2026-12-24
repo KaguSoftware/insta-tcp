@@ -416,6 +416,18 @@ try {
     $part = Page "fetch('/api/jobs/$id/audio', { headers: { Range: 'bytes=0-99' } }).then((r) => r.status + ' ' + r.headers.get('content-type'))"
     Check "audio serves ranges ($part)" ($part -like '206 audio/*')
 
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        # Not on a computer someone is using: it would replace what they had copied.
+        $null = Page "setTimeout(() => location.assign('/t/$id'), 100)"
+        $copied = Wait-Until 30 {
+            $null = Page "[...document.querySelectorAll('button')].find((b) => /^Copy/.test(b.innerText.trim())).click()"
+            Start-Sleep -Seconds 1
+            $now = powershell.exe -NoProfile -STA -Command 'Get-Clipboard -Raw'
+            if ("$now" -match 'words') { $true }
+        }
+        Check 'Copy puts the transcript on the clipboard' ([bool]$copied)
+    }
+
     Write-Host '== quit, then open again'
     $null = Page 'window.insa.setSettings({ closeToTray: false })'
     Check 'quitting leaves no process' (Close-App)

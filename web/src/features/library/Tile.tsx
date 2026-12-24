@@ -26,7 +26,7 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
   const pictured = job.hasThumbnail && broken !== job.mediaKey;
   const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
   const title = (
-    <span dir="auto" className="line-clamp-3 text-left font-read text-base leading-[1.25] font-[650] [overflow-wrap:anywhere]">
+    <span dir="auto" className="line-clamp-3 -mb-0.5 pb-0.5 text-left font-read text-base leading-[1.25] font-[650] [overflow-wrap:anywhere]">
       {name}
     </span>
   );
