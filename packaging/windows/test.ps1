@@ -632,12 +632,17 @@ createServer((request, response) => {
         }
         function Get-OldJson($path) { Invoke-RestMethod "$base$path" -TimeoutSec 30 }
         function Send-Old($path) { Invoke-RestMethod "$base$path" -Method Post -Headers @{ 'X-Insa' = '1' } -TimeoutSec 30 }
+        function Get-OldProcess {
+            Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess
+        }
         function Update-Old {
             $null = Send-Old '/api/update/check'
             $update = Wait-Until 600 { $u = Get-OldJson '/api/update'; if ($u.state -ne 'checking' -and $u.state -ne 'downloading') { $u } }
             Check "update downloaded ($($update.state), $($update.latest)) $($update.error.message)" ($update.state -eq 'ready')
+            $before = Get-OldProcess
             $null = Send-Old '/api/update/install'
-            Check 'the old app closes' ([bool](Wait-Until 120 { -not (Test-Old) }))
+            # A setup that fails at once has it open again before anyone sees it closed.
+            Check "the old app closes (process $before)" ($before -and [bool](Wait-Until 120 { (Get-OldProcess) -ne $before }))
         }
 
         $env:INSA_NO_OPEN = '1'   # so that a stopped launch.cmd does not wait for a key
