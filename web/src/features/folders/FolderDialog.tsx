@@ -51,7 +51,7 @@ function NameForm({ label, start = "", action, focus = false, onSubmit }: { labe
   };
 
   return (
-    <form noValidate onSubmit={submit}>
+    <form noValidate onSubmit={submit} className="pb-2">
       <label htmlFor={id} className="text-sm font-[650] text-muted">
         {label}
       </label>
