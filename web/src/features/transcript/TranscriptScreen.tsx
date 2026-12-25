@@ -631,7 +631,8 @@ function Reader({ job, focus }: { job: Job; focus?: string }) {
                 ref={heading}
                 tabIndex={-1}
                 dir="auto"
-                className="line-clamp-4 text-left font-read text-2xl leading-tight [overflow-wrap:anywhere] outline-none focus-visible:outline-none max-sm:text-xl"
+                // The clamp cuts at the box, so the box reaches below the letters that hang.
+                className="-mb-[0.25em] line-clamp-4 pb-[0.25em] text-left font-read text-2xl leading-tight [overflow-wrap:anywhere] outline-none focus-visible:outline-none max-sm:text-xl"
               >
                 {name}
               </h1>

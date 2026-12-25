@@ -191,7 +191,7 @@ export function HighlightsScreen() {
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <p dir="auto" className="font-read text-lg leading-[1.6] text-pretty [overflow-wrap:anywhere]">
-                  <span className="box-decoration-clone rounded-[0.25em] bg-mark px-[0.12em] py-[0.08em]">{h.text}</span>
+                  <span className="box-decoration-clone rounded-[0.25em] bg-highlight px-[0.12em] py-[0.08em]">{h.text}</span>
                 </p>
                 {editing === h.id ? (
                   <NoteEditor

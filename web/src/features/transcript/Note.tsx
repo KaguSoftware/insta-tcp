@@ -127,7 +127,7 @@ export function Note({ job }: { job: Job }) {
                 e.currentTarget.blur();
               }
             }}
-            className={`${box} h-full resize-none overflow-hidden rounded-chip bg-transparent hover:bg-fill focus:bg-fill`}
+            className={`${box} h-full resize-none overflow-hidden rounded-chip bg-transparent hover:bg-fill focus:bg-fill focus-visible:-outline-offset-2`}
           />
         </div>
       </div>

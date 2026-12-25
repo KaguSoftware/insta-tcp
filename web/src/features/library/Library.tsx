@@ -135,7 +135,7 @@ function FolderHead({ folder }: { folder: Folder }) {
   const folders = useStore((s) => s.folders);
   const around = foldersAround(folders, folder);
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1 max-sm:basis-full">
       {around.length ? (
         <nav aria-label="Folders around this one" className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted">
           {around.map((f) => (
@@ -272,7 +272,7 @@ export function Library({ folderId }: { folderId?: string }) {
       <main onKeyDown={walk} data-library className="mx-auto w-full max-w-[40rem] flex-1 px-5 pt-8 pb-24 lg:pt-16">
         <title>{title}</title>
         {/* The count shares the heading's line, so searching moves nothing. */}
-        <div className="flex min-h-10 items-center gap-4">
+        <div className={`flex min-h-10 items-center gap-4 ${folder ? "max-sm:flex-wrap max-sm:justify-between max-sm:gap-y-3" : ""}`}>
           {folderId && !unsorted ? (
             folder ? (
               <FolderHead folder={folder} />

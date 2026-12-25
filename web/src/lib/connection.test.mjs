@@ -16,7 +16,7 @@ globalThis.EventSource = class {
 };
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-const { getState, retryDelay, subscribe, whenReady } = await import("./store.ts");
+const { getState, observe, retryDelay, subscribe, whenReady } = await import("./store.ts");
 
 const wait = (ms) => {
   for (let i = 0; i < ms; i += 10) mock.timers.tick(10);
@@ -59,4 +59,20 @@ test("a worker that is still starting is not reported lost for ten seconds", asy
   globalThis.source.onerror();
   wait(3000);
   assert.equal(getState().lost, true);
+});
+
+test("many events at once are one change, in their order", () => {
+  let changes = 0;
+  const stop = observe(() => changes++);
+  const { job, removed } = globalThis.source.listeners;
+  const at = (id, second) => ({ id, status: "done", url: null, updatedAt: `2026-01-01T00:00:0${second}.000Z` });
+  for (let i = 0; i < 500; i++) job({ data: JSON.stringify(at(`j${i}`, 1)) });
+  removed({ data: JSON.stringify({ id: "j3" }) });
+  job({ data: JSON.stringify({ ...at("j4", 2), usedAt: "now" }) });
+  assert.equal(changes, 0);
+  wait(20);
+  assert.equal(changes, 1);
+  const { jobs } = getState();
+  assert.deepEqual([Object.keys(jobs).length, "j3" in jobs, jobs.j4.usedAt], [499, false, "now"]);
+  stop();
 });

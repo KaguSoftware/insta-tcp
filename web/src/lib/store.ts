@@ -268,6 +268,19 @@ let lostTimer: ReturnType<typeof setTimeout> | undefined;
 let opened = false;
 let started: number | null = null;
 
+/** How long events are gathered. Changing many entries at once sends one for each, and the page would draw for each. */
+const GATHER = 16;
+let gathered: ((s: State) => State)[] = [];
+let gathering: ReturnType<typeof setTimeout> | undefined;
+
+function apply() {
+  clearTimeout(gathering);
+  gathering = undefined;
+  const steps = gathered;
+  gathered = [];
+  if (steps.length) set((s) => steps.reduce((now, step) => step(now), s));
+}
+
 const EVENTS = ["snapshot", "job", "segment", "removed", "highlights", "folders", "model"] as const;
 
 function connect() {
@@ -285,7 +298,10 @@ function connect() {
   };
   for (const name of EVENTS) {
     source.addEventListener(name, (event) => {
-      set((s) => withEvent(s, name, JSON.parse((event as MessageEvent<string>).data)));
+      const data = JSON.parse((event as MessageEvent<string>).data);
+      gathered.push((s) => withEvent(s, name, data));
+      if (name === "snapshot") apply();
+      else gathering ??= setTimeout(apply, GATHER);
     });
   }
   source.onerror = () => {

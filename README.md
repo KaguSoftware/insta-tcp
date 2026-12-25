@@ -3,7 +3,7 @@
   <img src="branding/logo-light.png" alt="insa-url" width="260">
 </picture>
 
-insa-url turns Instagram videos and carousels, and audio or video files you already have, into text. It is a desktop app for Windows and Mac, and everything runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
+insa-url turns Instagram videos and carousels, YouTube videos, and audio or video files you already have, into text. It is a desktop app for Windows and Mac, and everything runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
 
 ![The insa-url window, showing the dashboard with the most recent transcripts](docs/home.png)
 
@@ -11,12 +11,17 @@ insa-url turns Instagram videos and carousels, and audio or video files you alre
 
 ## What it does
 
-- Takes up to 50 Instagram links at once, or up to 50 audio and video files of 2 GB each. You can also drop files or links onto the window.
+- Takes up to 50 Instagram and YouTube links at once, or up to 50 audio and video files of 2 GB each. You can also drop files or links onto the window.
 - Reads the text on every slide of a carousel, keeps the pictures, and copies both together.
+- Reads the text shown in a video as well, such as code or a list over music, and says when it was on screen.
 - Writes the transcript in the spoken language, detected automatically, and shows lines as they are recognised.
 - Translates a transcript into English when you choose **English** above it.
 - Plays the audio with the spoken sentence highlighted. Click a sentence to play from there. **Follow along** scrolls with it.
-- Keeps every transcript in **History**, as a list or a grid of covers, grouped by date. Search looks through titles, authors, captions and text.
+- Keeps every transcript in **History**, as a list or a grid of covers, grouped by date. Search looks through titles, authors, captions, text and your notes.
+- Sorts them into folders, one or many at a time, and copies or exports a whole folder.
+- Keeps your highlights and notes, and remembers what you have used.
+- Lets Claude Code read your transcripts, if you turn that on.
+- Offers to transcribe a link you copy anywhere, and takes reels from your iPhone's Share menu.
 - Opens the transcript you already have when you paste the same link again, with **Transcribe again** if you want a new one.
 - Keeps working in the background when you close its window, and tells you when a transcript is ready.
 - Dark, light or system theme, five text sizes, and times beside each sentence if you want them.
@@ -68,12 +73,14 @@ Version 0.1.2, which ran in the browser, updates to the desktop app the same way
 ## How to start
 
 1. **Open insa-url** from the Start menu, or from **Applications** on a Mac. Its window opens at once and is ready a few seconds later.
-2. **Paste an Instagram link and choose Transcribe**, or choose **Choose a file** for audio or video you already have.
+2. **Paste an Instagram or YouTube link and choose Transcribe**, or choose **Choose a file** for audio or video you already have.
 3. **Read along.** Lines appear as they are recognised. The first transcript waits for the speech model (1.6 GB) to download; later ones start right away, and files you add yourself work offline too.
 
 **Closing the window does not stop insa-url.** It stays in the tray, next to the clock, or in the menu bar on a Mac, so that transcripts finish and your phone stays connected. To stop it, right-click its icon and choose **Quit**. If you stop it during a transcription, that one starts again the next time you open insa-url.
 
 Two switches in the settings change this: **Keep running when closed**, and **Open at login**, which is off.
+
+**Copy a link anywhere** and a notification offers to transcribe it. insa-url checks the clipboard for an Instagram or YouTube link once a second, and never stores or sends what you copy. Turn **Offer copied links** off in the settings if you do not want this. On a Mac it starts switched off, because macOS may ask for permission.
 
 To use it from your phone, see [Using it from your phone](#using-it-from-your-phone).
 
@@ -115,7 +122,7 @@ After pulling new code, run `pnpm bootstrap` and `pnpm build` again, or just use
 
 ## Supported links
 
-Public posts and reels on `instagram.com`:
+**Instagram:** public posts and reels.
 
 - `https://www.instagram.com/reel/<code>/` (also `/reels/`)
 - `https://www.instagram.com/p/<code>/`
@@ -123,6 +130,12 @@ Public posts and reels on `instagram.com`:
 - the same with a username in front, and `/share/` links
 
 The pictures of a post become one entry, with the text read from each slide. A post with several videos becomes one entry per video, and a post with both becomes one entry for the pictures and one for each video with sound. Stories, profiles and private posts are not supported.
+
+**YouTube:** videos and Shorts of up to 4 hours, from `youtube.com` or `youtu.be`. Playlists, channels, live streams and videos that need a login are not supported.
+
+### Text on screen
+
+After the transcript of an Instagram video of up to 10 minutes is done, insa-url fetches the video once more, reads the text shown in it and lists it under **On screen**. New transcripts never wait for this. For longer videos, YouTube, and transcripts you made before version 0.4.0, choose **Read on-screen text** in the more menu. A long video can take as long as it plays, or longer.
 
 ## Keyboard shortcuts
 
@@ -146,19 +159,37 @@ Press `?` in the app for the same list. On a Mac keyboard, use Command for Ctrl 
 | Show times | `T` |
 | Original or English | `O` |
 | Follow along, with the player open | `F` |
+| Highlight the selection | `H` |
 | Delete, with undo | `Delete` |
 
-In History, the arrow keys move and `Enter` opens.
+In History, the arrow keys move and `Enter` opens. While selecting several, `Space` selects, `Ctrl A` selects all and `Esc` stops.
 
 ## Folders
 
 Sort transcripts into folders, such as *Software* with *Front end* and *Back end* inside it, or *Cooking*. Folders can be up to 5 levels deep, and a transcript is in one folder at a time.
 
 - **Make one:** choose the plus beside **Folders** in the sidebar. For a subfolder, open a folder, then its more menu, then **New folder inside**.
-- **Fill it:** choose **Add to folder** in a transcript's more menu. You can make a new folder there too.
-- **Change it:** a folder's more menu has **Rename**, **Move** and **Delete folder**. Deleting a folder never deletes transcripts: what was inside moves up one level.
+- **Fill it:** choose **Add to folder** in a transcript's more menu, or the **Folder** under the link field before you add a link. You can make a new folder in both.
+- **Change it:** a folder's more menu has **Rename**, **Move**, **Copy all**, **Export all** and **Delete folder**. Copying and exporting include the folders inside. Deleting a folder never deletes transcripts: what was inside moves up one level.
 
-History still shows everything, with the folder's name on each entry, and search looks through all folders.
+History still shows everything, with the folder's name on each entry, and search looks through all folders. **Unsorted** lists what is in no folder yet.
+
+**Several at once:** choose **Select** in History, Unsorted or a folder, or hold `Ctrl` and click; `Shift` selects everything in between. The bar at the bottom moves, copies, exports, marks or deletes them together.
+
+## Highlights, notes and what you have used
+
+- **Highlight:** select words in a transcript, on a slide or in the text on screen, then choose **Highlight**, or **Add note** to write something with it. **Highlights** in the sidebar lists them all, and each leads back to its place.
+- **Note:** choose **Add a note** under a transcript's title. It saves by itself.
+- **Pin:** keeps a transcript on the dashboard.
+- **Mark as used:** for transcripts you have done something with. **Unused only** in History and folders hides them.
+
+## Letting Claude read your transcripts
+
+Turn on **Claude Code** in the settings. insa-url tells [Claude Code](https://claude.com/claude-code) about itself, or shows a command to run once if it does not find it. Then you can ask Claude Code, for example:
+
+> Read everything unused in my Front end folder and summarise it, then mark it as used.
+
+Claude can list folders, find and read transcripts, and mark them as used. It cannot add, move, change or delete anything else. insa-url has to be running, in the tray is enough. **What Claude reads leaves your computer** and goes to Anthropic, just as when you paste it. This is off until you turn it on, and turning it off cuts Claude off at once.
 
 ## Exports
 
@@ -194,16 +225,20 @@ Phone and computer need to be on the same Wi-Fi, and the computer has to stay aw
 
 **Away from home,** install [Tailscale](https://tailscale.com) on both the computer and the phone, sign in to the same account, and pick the Tailscale address in the dialog. Tailscale encrypts the connection.
 
+### Send reels from an iPhone's Share menu
+
+Open insa-url on your paired iPhone, then its menu, and choose **Send from Instagram**. It explains how to make a small shortcut in Apple's Shortcuts app, once, with everything to copy. After that insa-url is in Instagram's Share menu. The computer has to be on and reachable, as for the rest of phone access. The shortcut can only add links. Removing the phone or turning phone access off stops it, and it then needs a new token.
+
 **To remove a phone,** open the same dialog and choose **Remove** next to it. It is cut off at once. Turning phone access off disconnects every phone. A pairing otherwise lasts 90 days.
 
 ## What leaves your computer, and what does not
 
-Uploaded files, downloaded audio and pictures, transcripts and the database stay on your computer, in the `data` folder of `%LOCALAPPDATA%\insa-url` on Windows and of `~/Library/Application Support/insa-url` on a Mac. Nothing is sent to a transcription, translation or text recognition service. The parts of the app talk to each other on an address that only this computer has, so other devices cannot reach it, and with a key that is new at every start, so other programs and web pages are refused. The one exception is phone access, described above, which is off unless you turn it on. There is no analytics or telemetry, and the app's fonts and images are part of the app.
+Uploaded files, downloaded audio and pictures, transcripts and the database stay on your computer, in the `data` folder of `%LOCALAPPDATA%\insa-url` on Windows and of `~/Library/Application Support/insa-url` on a Mac. Nothing is sent to a transcription, translation or text recognition service. The parts of the app talk to each other on an address that only this computer has, so other devices cannot reach it, and with a key that is new at every start, so other programs and web pages are refused. The exceptions are phone access and Claude Code, both described above and off unless you turn them on. There is no analytics or telemetry, and the app's fonts and images are part of the app.
 
 While running, it goes online only for these:
 
-- **Fetching an Instagram post.** Instagram sees requests from your IP address for that post, without your login or cookies.
-- **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in the `models` folder beside `data` and used offline after that. The model that reads slides is part of the app.
+- **Fetching an Instagram post or a YouTube video.** Instagram or YouTube sees requests from your IP address for it, without your login or cookies. Reading the text on screen fetches the video again and deletes it afterwards.
+- **Downloading the speech models, once each.** They come from Hugging Face: 1.6 GB the first time you transcribe, and another 1.5 GB the first time you translate. They are kept in the `models` folder beside `data` and used offline after that. The model that reads slides and videos is part of the app.
 - **Looking for a new version of insa-url.** The installed app asks GitHub shortly after it opens, then once a day, and downloads a newer version from there. GitHub sees your IP address, and nothing about you or your transcripts is sent. You can turn this off in the settings.
 
 Installing and updating also download packages. **Open original** opens the post in your browser.
@@ -216,7 +251,9 @@ Deleting an entry hides it at once and removes its files, and the pictures of it
 
 **Instagram asks for a login, or "rate limited".** Instagram throttles repeated requests. Wait a while, sometimes hours, and retry with fewer links.
 
-**Links that used to work now fail.** Instagram changes often and the downloader, yt-dlp, has to keep up. Update insa-url first. If you run it from the code, you can also stop it, put the newest version number from [yt-dlp's releases page](https://github.com/yt-dlp/yt-dlp/releases) in this command, and start again:
+**YouTube refuses a video.** YouTube sometimes asks for a login to check that you are not a robot, and this app has none. Try again later, or save the video yourself and add the file.
+
+**Links that used to work now fail.** Instagram and YouTube change often and the downloader, yt-dlp, has to keep up. Update insa-url first. If you run it from the code, you can also stop it, put the newest version number from [yt-dlp's releases page](https://github.com/yt-dlp/yt-dlp/releases) in this command, and start again:
 
 ```
 cd worker
@@ -236,9 +273,10 @@ uv add "yt-dlp[curl-cffi,default]==<version>"
 ## Limits
 
 - Accuracy depends on the audio. Music, overlapping voices and noise cause mistakes, and the speech model sometimes writes words that were not said.
-- Text on slides is read best in Latin letters. Turkish capitals such as İ and Ğ can come out wrong, and Arabic, Persian and Cyrillic writing is not read at all. The pictures are still saved.
+- Text on slides and in videos is read best in Latin letters. Turkish capitals such as İ and Ğ can come out wrong, and Arabic, Persian and Cyrillic writing is not read at all. The pictures are still saved.
+- Fancy lettering and text that flashes by can be misread or missed in videos.
 - Translation is into English only, and only for speech.
-- Instagram support can break at any time.
+- Instagram and YouTube support can break at any time.
 - Files over 2 GB are refused.
 - Without a supported graphics card, transcription can take a few times as long as the video.
 - It is built for one person. There are no users or passwords, so anyone who can use your account on this computer can read the transcripts.
@@ -246,7 +284,7 @@ uv add "yt-dlp[curl-cffi,default]==<version>"
 
 ## For developers
 
-A Next.js app in `web/` serves the pages and passes `/api` requests to a Python (FastAPI) worker in `worker/`. The Electron shell in `desktop/` starts both, hidden, on free ports and shows the page in a window; from the code they use ports 3000 and 8210. The worker fetches posts with yt-dlp, prepares audio with PyAV, transcribes with faster-whisper and reads slides with RapidOCR. Jobs and transcripts are kept in SQLite. `CONTRACT.md` describes how the parts talk to each other and `DESIGN.md` the interface. `scripts/` installs, builds, checks and runs both.
+A Next.js app in `web/` serves the pages and passes `/api` requests to a Python (FastAPI) worker in `worker/`. The Electron shell in `desktop/` starts both, hidden, on free ports and shows the page in a window; from the code they use ports 3000 and 8210. The worker fetches posts with yt-dlp, prepares audio with PyAV, transcribes with faster-whisper and reads slides and video frames with RapidOCR. Jobs and transcripts are kept in SQLite. `CONTRACT.md` describes how the parts talk to each other and `DESIGN.md` the interface. `scripts/` installs, builds, checks and runs both.
 
 ```
 pnpm dev

@@ -26,7 +26,7 @@ function FolderChoice() {
         onClick={() => set({ folderPanel: { mode: "target" } })}
       >
         <span className="flex max-w-[min(20rem,60vw)] gap-1.5">
-          <span className="text-muted">Folder</span>
+          <span className="shrink-0 py-1 text-muted">Folder</span>
           <span dir="auto" className="truncate py-1">
             {name ?? "No folder"}
           </span>
