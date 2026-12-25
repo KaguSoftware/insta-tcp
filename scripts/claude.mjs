@@ -587,23 +587,19 @@ export function createClaude({
     if (req.method !== "POST") return answer(res, 405, undefined, { Allow: "POST" });
     const spoken = req.headers["mcp-protocol-version"];
     if (spoken !== undefined && !PROTOCOLS.includes(spoken)) return answer(res, 400, failure(null, -32600, "Unsupported protocol version"));
-    if (Number(req.headers["content-length"]) > MAX_BODY) return answer(res, 413);
 
     if (req.headers.expect) res.writeContinue();
     const chunks = [];
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size <= MAX_BODY) return chunks.push(chunk);
-      chunks.length = 0;
-      if (res.headersSent) return;
-      answer(res, 413);
-      // Hanging up with words still arriving can take the answer with it, so the rest is
-      // let through unread for a moment.
-      setTimeout(() => req.destroy(), 1000).unref();
+      if (size <= MAX_BODY) chunks.push(chunk);
+      else chunks.length = 0;
     });
     req.on("end", async () => {
-      if (size > MAX_BODY) return;
+      // Only now: hanging up with words still arriving can take the answer with it. How
+      // long they may keep arriving is the server's requestTimeout.
+      if (size > MAX_BODY) return answer(res, 413);
       let message;
       try {
         message = JSON.parse(Buffer.concat(chunks).toString());
