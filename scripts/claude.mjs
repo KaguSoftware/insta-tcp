@@ -596,8 +596,11 @@ export function createClaude({
       size += chunk.length;
       if (size <= MAX_BODY) return chunks.push(chunk);
       chunks.length = 0;
-      if (!res.headersSent) answer(res, 413);
-      req.destroy();
+      if (res.headersSent) return;
+      answer(res, 413);
+      // Hanging up with words still arriving can take the answer with it, so the rest is
+      // let through unread for a moment.
+      setTimeout(() => req.destroy(), 1000).unref();
     });
     req.on("end", async () => {
       if (size > MAX_BODY) return;
