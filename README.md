@@ -5,9 +5,9 @@
 
 insa-url turns Instagram videos and carousels, YouTube videos, and audio or video files you already have, into text. It is a desktop app for Windows and Mac, and everything runs on your own computer, including the speech recognition. There is no account, no API key and no hosted service.
 
-![The insa-url window, showing the dashboard with the most recent transcripts](docs/home.png)
+![The insa-url window, showing the dashboard with the paste box, folders and transcripts](docs/home.png)
 
-![A transcript with the spoken sentence highlighted and the player below](docs/transcript.png)
+![A transcript with the sentence being spoken, a highlight, a note and the player below](docs/transcript.png)
 
 ## What it does
 
