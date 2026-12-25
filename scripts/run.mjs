@@ -209,7 +209,10 @@ async function serve(mode, open) {
       // Give a Ctrl+C that reached the child first time to reach this process.
       setTimeout(() => {
         if (stopping || child.replaced) return;
-        if (optional) return console.error(`The ${label.trim()} stopped (code ${code}). Phone access is off until a restart.`);
+        if (optional) {
+          const what = label.startsWith("claude") ? "Claude access" : "Phone access";
+          return console.error(`The ${label.trim()} part stopped (code ${code}). ${what} is off until a restart.`);
+        }
         console.error(`The ${label.trim()} stopped (code ${code}). Shutting the other one down.`);
         stop(1);
       }, 300);
@@ -230,7 +233,10 @@ async function serve(mode, open) {
   const python = bundledPython || venvPython(worker);
   const uvicorn = ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1"];
   uvicorn.push("--port", String(workerPort), "--timeout-graceful-shutdown", "2");
-  const startWorker = () => start("worker", python, uvicorn, worker, { INSA_PORT: String(workerPort) });
+  // yt-dlp needs a JavaScript program for YouTube. This one serves: in the installed app
+  // it is the app itself, which ELECTRON_RUN_AS_NODE turns into Node.js.
+  const javascript = { INSA_NODE: process.execPath, ELECTRON_RUN_AS_NODE: "1" };
+  const startWorker = () => start("worker", python, uvicorn, worker, { INSA_PORT: String(workerPort), ...javascript });
   let workerProcess = startWorker();
   if (dev) {
     // Restarted from here: uvicorn's --reload leaves a process behind if this one is killed.
@@ -256,7 +262,12 @@ async function serve(mode, open) {
     INSA_GATEWAY_PIPE: socketPath(`insa-${secret().slice(0, 24)}`),
     INSA_GATEWAY_KEY: secret(),
   };
-  // Updates are done here, and asked for over a second pipe of the same kind.
+  // What Claude may read: another process of its own, told what to do the same way.
+  const claudeChannel = {
+    INSA_CLAUDE_PIPE: socketPath(`insa-${secret().slice(0, 24)}`),
+    INSA_CLAUDE_KEY: secret(),
+  };
+  // Updates are done here, and asked for over another pipe of the same kind.
   const updateChannel = {
     INSA_UPDATE_PIPE: socketPath(`insa-${secret().slice(0, 24)}`),
     INSA_UPDATE_KEY: secret(),
@@ -278,10 +289,13 @@ async function serve(mode, open) {
   updates = { updater, server };
   const gateway = join(root, "scripts", "gateway.mjs");
   start("phone ", process.execPath, [gateway], root, { ...channel, INSA_UPSTREAM_PORT: String(webPort) }, true);
+  const claude = join(root, "scripts", "claude.mjs");
+  start("claude", process.execPath, [claude], root, { ...claudeChannel, INSA_WORKER_PORT: String(workerPort) }, true);
   start("web   ", process.execPath, [...keepTitleArgs(), next, mode === "dev" ? "dev" : "start", "-H", "127.0.0.1", "-p", String(webPort)], web, {
     INSA_WORKER_PORT: String(workerPort),
     INSA_DEV_PORT: String(webPort),
     ...channel,
+    ...claudeChannel,
     ...updateChannel,
   });
 

@@ -1,5 +1,5 @@
 import { api, ApiFailure, toApiError } from "@/lib/api";
-import { instagramLinks } from "@/lib/format";
+import { postLinks } from "@/lib/format";
 import { getState, SENDING, set, upsert, whenReady } from "@/lib/store";
 import type { CreateResult, Job } from "@/lib/types";
 
@@ -20,7 +20,7 @@ function only({ created, rejected }: CreateResult): string | null {
 
 let sent = 0;
 /** Puts waiting rows in the library before the server answers. Returns how to take them out. */
-function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
+function standIns(items: Pick<Job, "kind" | "url" | "title">[], folderId: string | null) {
   const now = new Date().toISOString();
   const rows: Job[] = items.map((item) => ({
     ...item,
@@ -36,7 +36,7 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
     hasThumbnail: false,
     hasAudio: false,
     mediaKey: "",
-    folderId: null,
+    folderId,
     pinnedAt: null,
     usedAt: null,
     note: null,
@@ -56,6 +56,12 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
     set((s) => ({ ...s, jobs: Object.fromEntries(Object.entries(s.jobs).filter(([id]) => !rows.some((row) => row.id === id))) }));
 }
 
+/** The chosen folder, unless it has been deleted since. */
+const chosen = () => {
+  const { target, folders } = getState();
+  return folders.some((folder) => folder.id === target) ? target : null;
+};
+
 /** Puts links back in the field, ahead of anything typed since. */
 const giveBack = (urls: string[]) => [...urls, getState().draft.trim()].filter(Boolean).join("\n");
 
@@ -68,13 +74,23 @@ export interface Added {
   repeats: number;
 }
 
-export async function addLinks(urls: string[]): Promise<Added> {
-  const withdraw = standIns(urls.filter((url) => instagramLinks(url).length).map((url) => ({ kind: "instagram", url, title: null })));
-  set({ notice: null, draft: "" });
+export interface AddOptions {
+  /** The links did not come from the field, so what is typed there stays. */
+  keepDraft?: boolean;
+  folderId?: string | null;
+}
+
+export async function addLinks(urls: string[], { keepDraft = false, folderId = chosen() }: AddOptions = {}): Promise<Added> {
+  const known = urls.filter((url) => postLinks(url).length);
+  const withdraw = standIns(
+    known.map((url) => ({ kind: url.includes("instagram.com") ? "instagram" : "youtube", url, title: null })),
+    folderId,
+  );
+  set(keepDraft ? { notice: null } : { notice: null, draft: "" });
   try {
     // Just after the app starts, the worker may still be on its way.
     await whenReady();
-    const result = await api.create(urls);
+    const result = await api.create(urls, undefined, folderId);
     withdraw();
     upsert(...result.created, ...result.existing);
     set({ draft: giveBack(result.rejected.map((r) => r.url)), notice: explain(result.rejected, "link") });
@@ -93,7 +109,7 @@ export async function addLinks(urls: string[]): Promise<Added> {
 
 /** A new job for a post the library already has. Returns its id. */
 export async function transcribeAgain(url: string): Promise<string | null> {
-  const { created, rejected } = await api.create([url], true);
+  const { created, rejected } = await api.create([url], true, chosen());
   if (rejected.length) throw new ApiFailure(rejected[0].error);
   upsert(...created);
   return created[0]?.id ?? null;
@@ -101,11 +117,12 @@ export async function transcribeAgain(url: string): Promise<string | null> {
 
 export async function addFiles(files: File[]): Promise<string | null> {
   if (!files.length) return null;
-  const withdraw = standIns(files.map((file) => ({ kind: "file", url: null, title: file.name })));
+  const folderId = chosen();
+  const withdraw = standIns(files.map((file) => ({ kind: "file", url: null, title: file.name })), folderId);
   set({ notice: null, adding: getState().adding + files.length });
   try {
     await whenReady();
-    const result = await api.upload(files);
+    const result = await api.upload(files, folderId);
     withdraw();
     upsert(...result.created);
     set({ notice: explain(result.rejected, "file") });
@@ -129,9 +146,9 @@ export async function pasteLink(): Promise<boolean> {
     set({ notice: "The clipboard could not be read. Click the field and press Ctrl V." });
     return false;
   }
-  const links = instagramLinks(text);
+  const links = postLinks(text);
   if (!links.length) {
-    set({ notice: "There is no Instagram link in the clipboard. Copy a post's link first." });
+    set({ notice: "There is no Instagram or YouTube link in the clipboard. Copy a post's or video's link first." });
     return false;
   }
   set({ draft: links.join("\n"), notice: null });

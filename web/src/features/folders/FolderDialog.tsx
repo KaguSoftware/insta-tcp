@@ -140,7 +140,23 @@ function Content({ panel }: { panel: FolderPanel }) {
   const { toast } = useToast();
   const folders = useStore((s) => s.folders);
 
+  const target = useStore((s) => s.target);
+
   switch (panel.mode) {
+    case "target": {
+      const choose = async (folder: Folder | null) => {
+        set({ target: folder?.id ?? null });
+        close();
+      };
+      return (
+        <div className="pb-2">
+          <Places none="No folder" current={folders.some((f) => f.id === target) ? target : null} onChoose={choose} />
+          <div className="mt-1 border-t border-line pt-4">
+            <NameForm label="Or in a new folder" action="Create" onSubmit={async (name) => choose(await api.createFolder(name, null))} />
+          </div>
+        </div>
+      );
+    }
     case "put": {
       const { jobs, onDone } = panel;
       const [job] = jobs;
@@ -238,6 +254,7 @@ function words(panel: FolderPanel, folders: readonly Folder[]): { title: string;
       description: jobs.length === 1 ? jobName(jobs[0]) : `${jobs.length} transcripts`,
     };
   }
+  if (panel.mode === "target") return { title: "Folder for new transcripts" };
   if (panel.mode === "new") {
     const parent = named(panel.parentId);
     return { title: parent ? `New folder in ${quoted(parent)}` : "New folder" };

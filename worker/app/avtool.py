@@ -5,6 +5,7 @@ or a conversion that never ends cannot take the worker with it.
 """
 
 import json
+import struct
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -23,6 +24,10 @@ INPUT_GUARD = {
 AAC_RATES = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000}
 AAC_LAYOUTS = {"mono", "stereo", "3.0", "4.0", "5.0", "5.1", "5.1(side)", "7.1"}
 AAC_BITRATE = 128_000
+MAX_SAMPLES = 2400  # beyond 40 minutes the looks are spread further apart
+SMALL = 320  # the longer side of the grey copy that frames are compared by
+CHANGED = 40  # grey levels a pixel must move by to count
+SAME = 0.0008  # the share of such pixels under which two frames are alike
 
 
 def _open(path: str):
@@ -127,9 +132,13 @@ def picture(source_path: str, target: str, seek: str, max_width: str) -> None:
         if frame is None:
             raise ValueError("no picture could be decoded")
         frame = _upright(frame)
+    Path(target).write_bytes(_jpeg(frame, int(max_width)))
+
+
+def _jpeg(frame, max_width: int) -> bytes:
     width, height = frame.width, frame.height
-    if int(max_width) and width > int(max_width):
-        width, height = int(max_width), height * int(max_width) / width
+    if max_width and width > max_width:
+        width, height = max_width, height * max_width / width
     encoder = av.CodecContext.create("mjpeg", "w")
     encoder.width, encoder.height = _even(width), _even(height)
     encoder.pix_fmt = "yuvj420p"
@@ -138,7 +147,50 @@ def picture(source_path: str, target: str, seek: str, max_width: str) -> None:
     small = frame.reformat(encoder.width, encoder.height, "yuvj420p")
     small.pts = None
     packets = encoder.encode(small) + encoder.encode(None)
-    Path(target).write_bytes(b"".join(bytes(p) for p in packets))
+    return b"".join(bytes(p) for p in packets)
+
+
+def frames(source_path: str, max_width: str) -> None:
+    """Write one record about every second to stdout (see ffmpeg.frames).
+
+    A frame that looks like the last one sent goes as an empty record.
+    """
+    out = sys.stdout.buffer
+    with _open(source_path) as source:
+        stream = next(s for s in source.streams.video if _is_picture(s))
+        stream.thread_type = "AUTO"
+        duration = source.duration / av.time_base if source.duration else 0.0
+        step = max(1.0, duration / MAX_SAMPLES)
+        start, last, due = None, None, 0.0
+        for number, frame in enumerate(_decoded(source, stream)):
+            time = frame.time
+            if time is None:
+                time = number / float(stream.average_rate or 25)
+            start = time if start is None else start
+            time -= start
+            if time < due - 0.001:
+                continue
+            due = (int(time / step + 0.001) + 1) * step
+            small = _grey(frame)
+            if last is not None and _alike(small, last):
+                data = b""
+            else:
+                last = small
+                data = _jpeg(_upright(frame), int(max_width))
+            out.write(struct.pack("<ddI", time, duration, len(data)) + data)
+            out.flush()
+        if start is None:
+            raise ValueError("no picture could be decoded")
+
+
+def _grey(frame):
+    scale = SMALL / max(frame.width, frame.height)
+    size = _even(frame.width * scale), _even(frame.height * scale)
+    return frame.reformat(*size, "gray").to_ndarray().astype("int16")
+
+
+def _alike(one, other) -> bool:
+    return one.shape == other.shape and (abs(one - other) > CHANGED).mean() < SAME
 
 
 def _even(value: float) -> int:
@@ -181,7 +233,7 @@ def main(argv: list[str]) -> int:
         if command == "probe":
             json.dump(probe(*args), sys.stdout)
         else:
-            {"audio": audio, "picture": picture}[command](*args)
+            {"audio": audio, "picture": picture, "frames": frames}[command](*args)
     except (av.error.FFmpegError, ValueError, StopIteration) as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

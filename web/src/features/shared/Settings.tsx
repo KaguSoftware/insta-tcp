@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { Button, IconButton, Popover, ScrollArea, useToast } from "@/components/ui";
-import { api, toApiError } from "@/lib/api";
+import { api, ApiFailure, toApiError } from "@/lib/api";
 import { percent } from "@/lib/format";
 import { set } from "@/lib/store";
-import type { DesktopSettings, Update } from "@/lib/types";
+import type { ClaudeAccess, DesktopSettings, Update } from "@/lib/types";
+import { copyText } from "../transcript/clipboard";
 import { Panel } from "./Reading";
 import { Switch } from "./Switch";
 import { useStore } from "./useStore";
@@ -55,6 +56,91 @@ function Updates({ update }: { update: Update }) {
               void take(api.setAutoUpdate(auto)).finally(() => setSaving(false));
             }}
           />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** What was last read, so the section opens as it was left. */
+let access: ClaudeAccess | null = null;
+
+/** Whether Claude Code may read the library. Only the computer itself is offered it. */
+function ClaudeCode() {
+  const { toast } = useToast();
+  const [claude, setClaude] = useState(access);
+  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  const keep = (next: ClaudeAccess) => {
+    access = next;
+    setClaude(next);
+    setProblem("");
+  };
+
+  useEffect(() => {
+    let live = true;
+    api.claude().then(
+      (next) => {
+        if (live) keep(next);
+      },
+      (cause) => {
+        if (!live) return;
+        if (cause instanceof ApiFailure && cause.error.code === "forbidden") return setRefused(true);
+        const { message, hint } = toApiError(cause);
+        setProblem(`${message} ${hint}`);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (refused) return null;
+
+  const change = async (enabled: boolean) => {
+    setSaving(true);
+    setCopied(false);
+    try {
+      keep(await api.setClaude(enabled));
+    } catch (cause) {
+      const { message, hint } = toApiError(cause);
+      toast({ title: message, description: hint, tone: "danger" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copy = (command: string) =>
+    copyText(command).then(
+      () => setCopied(true),
+      () => toast({ title: "That could not be copied.", description: "Select the command and copy it yourself.", tone: "danger" }),
+    );
+
+  const trouble = claude?.error ? `${claude.error.message} ${claude.error.hint}` : problem;
+
+  return (
+    <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
+      <Switch on={claude?.enabled ?? false} busy={!claude || saving} label="Claude Code" onChange={(on) => void change(on)} />
+      <p className="text-sm text-muted">Claude can read your transcripts and mark them as used. What it reads leaves this computer.</p>
+      {trouble ? (
+        <p role="alert" className="text-sm text-danger">
+          {trouble}
+        </p>
+      ) : null}
+      {/* Not while the port is taken: the command would send the token to whatever has it. */}
+      {claude?.command && !claude.error ? (
+        <>
+          <p className="text-sm text-muted">Claude Code was not told by itself. Run this in a terminal once.</p>
+          <p className="rounded-control bg-fill px-3 py-2 text-sm select-all [overflow-wrap:anywhere]">{claude.command}</p>
+          <Button icon={copied ? "check" : "copy"} onClick={() => void copy(claude.command!)}>
+            Copy command
+          </Button>
+          <span role="status" className="sr-only">
+            {copied ? "Copied" : ""}
+          </span>
         </>
       ) : null}
     </div>
@@ -112,6 +198,13 @@ function DesktopSwitches() {
         onChange={(on) => void save("closeToTray", on)}
       />
       <Switch on={settings?.openAtLogin ?? false} busy={!settings || saving !== null} label="Open at login" onChange={(on) => void save("openAtLogin", on)} />
+      <Switch
+        on={settings?.offerLinks ?? false}
+        busy={!settings || saving !== null}
+        label="Offer copied links"
+        hint="Copy an Instagram or YouTube link anywhere and a notification offers to add it."
+        onChange={(on) => void save("offerLinks", on)}
+      />
     </div>
   );
 }
@@ -119,19 +212,15 @@ function DesktopSwitches() {
 /** Rendered only while the panel is open, so only ever in the page, where `window` is. */
 function Contents() {
   const update = useStore((s) => s.update);
-  const body = (
-    <>
-      <Panel />
-      {update ? <Updates update={update} /> : null}
-    </>
-  );
-  if (!window.insa) return body;
-  // The desktop window can be short: the panel then scrolls inside itself.
+  const here = useStore((s) => s.remote === "yes");
+  // A window can be short: the panel then scrolls inside itself.
   return (
     <ScrollArea className="-m-3 max-h-[var(--radix-popover-content-available-height)] rounded-field" scrollerProps={{ tabIndex: -1 }}>
       <div className="p-3">
-        {body}
-        <DesktopSwitches />
+        <Panel />
+        {update ? <Updates update={update} /> : null}
+        {window.insa ? <DesktopSwitches /> : null}
+        {here ? <ClaudeCode /> : null}
       </div>
     </ScrollArea>
   );

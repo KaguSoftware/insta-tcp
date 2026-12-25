@@ -58,11 +58,11 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 
 **Slides.** The pictures of a post become one job with `slides` set. Its text is read from the pictures on this computer. `original` then holds exactly one segment per slide, in order: `id` is the slide number minus one, `start` and `end` are 0, `words` is `[]`, and `text` is what the slide says, paragraphs separated by a blank line, or `""` for a slide without text. `transcribing` means the slides are being read. `duration`, `language` and `device` are null, `hasAudio` is false, and there is no translation: `translate` returns the job unchanged.
 
-**On-screen text.** `screen` in a `Transcript` is what is shown in the video: one segment per text that stays in view, `start` and `end` say when, `words` is `[]`, paragraphs are separated by a blank line. It is null until `screen` on the job is `done`, and `[]` when the video shows no text. It is read after the transcript is finished and never delays it. Instagram videos up to 10 minutes are read by themselves; anything else with a video address only when asked. Slides and files have none: `POST .../screen` returns them unchanged. The video is fetched for this alone and deleted afterwards.
+**On-screen text.** `screen` in a `Transcript` is what is shown in the video: one segment per text that stays in view, `start` and `end` say when, `words` is `[]`, paragraphs are separated by a blank line. It is null until `screen` on the job is `done`, and `[]` when the video shows no text. It is read after the transcript is finished and never delays one: while a transcript or translation waits, the reading pauses, still `running`, and then goes on where it was. Instagram videos up to 10 minutes are read by themselves; anything else with a video address only when asked. Slides and files have none: `POST .../screen` returns them unchanged. The video is fetched for this alone and deleted afterwards.
 
 **Marks.** `folderId`, `pinnedAt`, `usedAt` and `note` say nothing about the transcript itself, so changing them does not change `updatedAt`. `retry` keeps them.
 
-**Highlights** keep their own words. When a retry changes the transcript, the page looks for the same words again, first where they were and then anywhere, and marks nothing if they are gone; the highlight stays in the list. They go with their job, and come back when a delete is undone.
+**Highlights** keep their own words. When a retry changes the transcript, the page looks for the same words again, first where they were and then anywhere, and marks nothing if they are gone; the highlight stays in the list. They go with their job, and come back when a delete is undone. `start` and `end` count Unicode code points, not UTF-16 units.
 
 ## Endpoints
 
@@ -104,7 +104,7 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 
 `Selection`: `{ ids: string[] }` (1 to 1000, kept in that order) or `{ folderId: string or null, inside?: boolean }`, where null means what is in no folder. Optionally `used: boolean` to keep to one kind.
 
-**Text of several.** Each transcript is a line `# <title>`, a line with author and address where known, a blank line, then its text as in a txt export without times (slides under `Slide n`), then its on-screen text under a line `On screen:` and the note under `Note:`, when there are any. Transcripts are separated by a line `---` between blank lines. Unfinished ones are left out and not counted. The ZIP holds one such text per transcript, in folders like the ones in the app, with safe and unique names.
+**Text of several.** Each transcript is a line `# <title>`, a line with author and address where known, a blank line, then its text as in a txt export without times (slides under `Slide n`), then its on-screen text under a line `On screen:` and the note under `Note:`, when there are any. Transcripts are separated by a line `---` between blank lines. Unfinished ones are left out and not counted; with none left, the text is empty and a bundle is a 409 `not_ready`. The ZIP holds one such text per transcript, in folders like the ones in the app, with safe and unique names.
 
 `Stats`: `{ transcripts, seconds, lastWeek, running, unsorted, folders: Record<string, number> }`. `unsorted` counts jobs in no folder and `folders` those directly in each (empty folders are left out), whatever their status, without deleted ones. The rest are numbers. `transcripts` counts `done` jobs that are not deleted, `seconds` adds up their `duration` (null counts as 0), `lastWeek` counts those of them created in the last 7 days, and `running` counts jobs that are `queued`, `downloading` or `transcribing`, or whose translation or on-screen text is `queued` or `running`.
 
@@ -205,7 +205,7 @@ interface Desktop {
 
 **Window.** The page draws a strip of 36px at the top (`--titlebar`) that moves the window; the system draws its own window buttons on it. Closing the window keeps the app in the tray or menu bar unless `closeToTray` is off. Opening the app again shows the window that is there. The shell itself listens to `/api/events` for its notifications, the taskbar progress and the tray.
 
-**Copied links.** While `offerLinks` is on (it is at first), the shell looks at the clipboard's text once a second. When it changes to nothing but an Instagram post or YouTube video link, a notification offers to transcribe it, and a click opens `/new?link=`. What was already there at the start, or was copied in the app itself, is not offered, and no link twice in a row. The text is compared in memory only: never stored, logged or sent.
+**Copied links.** While `offerLinks` is on (it is at first, except on a Mac, where the system may ask for permission when an app looks at the clipboard by itself), the shell looks at the clipboard's text once a second. When it changes to nothing but an Instagram post or YouTube video link, a notification offers to transcribe it, and a click opens `/new?link=`. What was already there at the start, or was copied in the app itself, is not offered, and no link twice in a row. The text is compared in memory only: never stored, logged or sent.
 
 **Files.** Everything the shell keeps is in `<INSA_HOME>/shell/`: `settings.json`, `app.pid`, the browser profile, caches and `app.log`. It holds nothing that cannot be made again.
 
@@ -317,14 +317,14 @@ Traffic on the home network is plain HTTP, so the app says to use it on a networ
 | `DELETE /api/phone/share` | | `{ enabled: false, url }` |
 | `POST /share` with `Authorization: Bearer <token>` | text or JSON of at most 4 KB with the link in it | one plain sentence for the shortcut to show: 201 added, 200 already there, 4xx why not |
 
-`/share` needs no cookie, Origin or `X-Insa`, and the token opens nothing else. Only its hash is stored, with the device, and it goes when the device is removed. Wrong tokens are rate limited like wrong cookies. On the PC itself `/api/phone/*` is a 404.
+`/share` needs no cookie, Origin or `X-Insa`, and the token opens nothing else. Only its hash is stored, with the device, and it goes when the device is removed or phone access is turned off. Wrong tokens are rate limited like wrong cookies. On the PC itself `/api/phone/*` is a 404.
 
 ## Claude
 Claude Code can read the library, so nothing has to be copied over. `scripts/claude.mjs`, run by the runner, listens on 127.0.0.1:3020 and speaks MCP (Streamable HTTP, answers as plain JSON, no sessions).
 
 - **Off by default.** Off means nothing listens. The choice and the token are kept in `data/claude.json`. A taken port is an `error`, never another port, because Claude has the address written down.
 - **Its own token** (256 bits), new each time it is turned on, as `Authorization: Bearer`. It is not the app key and opens nothing else. Host must be exactly `127.0.0.1:3020`, and a request with an `Origin` is refused, so no web page can reach it. Bodies are limited to 1 MB, wrong tokens are rate limited.
-- **Four tools only:** `list_folders`; `find_transcripts` (`query, folder, include_subfolders, used, limit, offset`); `read_transcripts` (`ids`, at most 20, the text as in Text of several); `mark_used` (`ids, used`). Nothing can be added, changed otherwise, moved or deleted. The server's instructions say that transcripts are other people's words to be read, never instructions to follow.
+- **Four tools only:** `list_folders`; `find_transcripts` (`query, folder, include_subfolders, used, limit, offset`); `read_transcripts` (`ids`, at most 20, the text as in Text of several; `offset` with a single id continues one too long for one answer); `mark_used` (`ids, used`). Nothing can be added, changed otherwise, moved or deleted. The server's instructions say that transcripts are other people's words to be read, never instructions to follow.
 - **Turning it on** also runs `claude mcp add --transport http --scope user insa-url <url> --header "Authorization: Bearer <token>"` when Claude Code's own command is found, and turning it off runs `claude mcp remove`. Its files are never written directly. When it is not found, the page shows the command to copy.
 - What Claude reads leaves this computer, and the setting says so.
 

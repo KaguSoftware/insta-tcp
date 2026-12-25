@@ -1,6 +1,8 @@
-"""Get the audio and pictures of an Instagram post, or of a file the user dropped in."""
+"""Get the sound and pictures of an Instagram post, a YouTube video or a dropped file."""
 
+import json
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -16,12 +18,15 @@ from .engine.links import normalise_url
 from .engine.playback import make_playable
 from .errors import AppError, Cancelled
 
-__all__ = ["MediaItem", "fetch", "normalise_url", "probe_upload"]
+__all__ = ["MediaItem", "fetch", "fetch_video", "normalise_url", "probe_upload"]
 
 TITLE_LENGTH = 80
 MAX_UPLOAD = 2 * 1024**3
 PICTURE_TRIES = 3
 RETRY_PAUSE = 1.0  # seconds, longer after each failure
+MAX_VIDEO = 4 * 3600  # seconds
+SCREEN_AUTO = 600  # seconds: the longest video whose text is read without being asked
+COVER_TRIES = 8  # YouTube lists sizes that a video may not have
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +43,7 @@ class MediaItem:
     audio_path: Path | None  # None for slides
     thumbnail_path: Path | None
     slides: list[Path] = field(default_factory=list)  # empty for sound
+    entry_path: Path | None = None  # what yt-dlp said, kept for fetch_video
 
 
 class _Log:
@@ -62,12 +68,19 @@ def _short(text: str | None) -> str | None:
     return line
 
 
-def _options(dest: Path, hook) -> dict:
+def _options(dest: Path, hook, youtube: bool = False) -> dict:
+    node = os.environ.get("INSA_NODE")
     return {
-        "format": "bestaudio/best",
+        # Sound only, and m4a first: then nothing has to be converted.
+        "format": "bestaudio[ext=m4a]/bestaudio/best" if youtube else "bestaudio/best",
         "outtmpl": str(dest / "source-%(autonumber)s.%(ext)s"),
-        "allowed_extractors": ["^Instagram$"],
+        "allowed_extractors": ["^Instagram$", "^Youtube$"],
+        "noplaylist": True,
         "cachedir": False,
+        # YouTube needs a JavaScript program: our own, as Node.js. The solving script
+        # comes with the yt-dlp-ejs package, so nothing is ever fetched to run.
+        "js_runtimes": {"node": {"path": node} if node else {}},
+        "remote_components": [],
         "quiet": True,
         "noprogress": True,
         "logger": _Log(),
@@ -77,7 +90,8 @@ def _options(dest: Path, hook) -> dict:
         "fragment_retries": 3,
         "extractor_retries": 2,
         # Without this a post that is one picture fails as having no video.
-        "ignore_no_formats_error": True,
+        # A YouTube video is never a picture, and its reason for refusing must show.
+        "ignore_no_formats_error": not youtube,
         "progress_hooks": [hook],
     }
 
@@ -98,31 +112,31 @@ def fetch(
     url = normalise_url(url)
     if links.is_share(url):
         url = links.resolve_share(url, check)
+    youtube = links.is_youtube(url)
+    site = "YouTube" if youtube else "Instagram"
     dest.mkdir(parents=True, exist_ok=True)
     position = {"item": 0, "count": 1}
 
-    def hook(status: dict) -> None:
-        check()
-        total = status.get("total_bytes") or status.get("total_bytes_estimate")
-        if status["status"] == "downloading" and total:
-            part = min(status.get("downloaded_bytes", 0) / total, 1.0)
-            on_progress((position["item"] + part) / position["count"])
-        elif status["status"] == "downloading":
-            on_progress(None)
+    def report(part: float | None) -> None:
+        if part is not None:
+            part = (position["item"] + part) / position["count"]
+        on_progress(part)
+
+    hook = _hook(check, report)
 
     check()
     on_progress(None)
     try:
-        with YoutubeDL(_options(dest, hook)) as ydl:
+        with YoutubeDL(_options(dest, hook, youtube)) as ydl:
             # Unprocessed, so that we decide what to do with each picture and video
             # before yt-dlp fails a whole carousel over one of them.
             post = ydl.extract_info(url, download=False, process=False)
             # Only for reading the post: a video that cannot be had must still fail.
             ydl.params["ignore_no_formats_error"] = False
             check()
-            entries = (
-                list(post["entries"]) if post.get("_type") == "playlist" else [post]
-            )
+            if youtube:
+                _refuse(post)
+            entries = _entries(post)
             pictured = any(not e.get("formats") and _cover(e) for e in entries)
             if not pictured:
                 entries = [e for e in entries if e.get("formats")]
@@ -139,8 +153,14 @@ def fetch(
                     if on_sound and _has_sound(entry):
                         on_sound()
                         on_sound = None
-                    item = _fetch_video(ydl, url, post, entry, dest, videos)
+                    saved = None if youtube else _keep_entry(entry, dest, videos)
+                    item = _fetch_sound(ydl, url, post, entry, dest, videos)
                     check()
+                    if saved:
+                        if item and item.duration and item.duration <= SCREEN_AUTO:
+                            item.entry_path = saved
+                        else:
+                            saved.unlink(missing_ok=True)
                     if item:
                         items.append(item)
                         continue
@@ -158,7 +178,7 @@ def fetch(
         _discard_sources(dest)
         check()
         log.warning("fetch of %s failed", url, exc_info=True)
-        raise errors_map.from_exception(exc) from exc
+        raise errors_map.from_exception(exc, site) from exc
 
     if not items:
         raise errors_map.error("no_audio")
@@ -168,8 +188,143 @@ def fetch(
     return items
 
 
+def fetch_video(
+    url: str,
+    dest: Path,
+    item_index: int | None,
+    source_id: str | None,
+    on_progress: Callable[[float | None], None],
+    cancelled: Callable[[], bool],
+) -> Path:
+    """The pictures of one video, at most 720p, for reading the text shown in it."""
+
+    def check() -> None:
+        if cancelled():
+            raise Cancelled
+
+    url = normalise_url(url)
+    if links.is_share(url):
+        url = links.resolve_share(url, check)
+    youtube = links.is_youtube(url)
+    dest.mkdir(parents=True, exist_ok=True)
+    options = _options(dest, _hook(check, on_progress), youtube) | {
+        "format": "bv/b",
+        # "res" is the shorter side, so an upright 720x1280 counts as 720p.
+        "format_sort": ["res:720", "vcodec:h264"],
+        "outtmpl": str(dest / "video-%(autonumber)s.%(ext)s"),
+    }
+    check()
+    try:
+        with YoutubeDL(options) as ydl:
+            # What the first fetch was told, so that Instagram is not asked twice.
+            for saved in dest.glob("entry-*.json"):
+                try:
+                    entry = json.loads(saved.read_text(encoding="utf-8"))
+                    if source_id is None or str(entry.get("id")) == source_id:
+                        ydl.params["ignore_no_formats_error"] = False
+                        video = _download(ydl, url, entry, youtube)
+                        saved.unlink(missing_ok=True)
+                        return video
+                except (YoutubeDLError, OSError, KeyError, ValueError):
+                    check()
+                    log.info("the saved addresses no longer work", exc_info=True)
+                    _discard_videos(dest)
+                saved.unlink(missing_ok=True)
+            ydl.params["ignore_no_formats_error"] = not youtube
+            post = ydl.extract_info(url, download=False, process=False)
+            ydl.params["ignore_no_formats_error"] = False
+            check()
+            if youtube:
+                _refuse(post)
+            entry = _pick(post, item_index, source_id)
+            return _download(ydl, url, entry, youtube)
+    except (Cancelled, AppError):
+        _discard_videos(dest)
+        raise
+    except (YoutubeDLError, OSError, KeyError, ValueError) as exc:
+        _discard_videos(dest)
+        check()
+        log.warning("fetch of the video of %s failed", url, exc_info=True)
+        site = "YouTube" if youtube else "Instagram"
+        raise errors_map.from_exception(exc, site) from exc
+
+
+def _hook(check, report) -> Callable[[dict], None]:
+    def hook(status: dict) -> None:
+        check()
+        total = status.get("total_bytes") or status.get("total_bytes_estimate")
+        if status["status"] == "downloading" and total:
+            report(min(status.get("downloaded_bytes", 0) / total, 1.0))
+        elif status["status"] == "downloading":
+            report(None)
+
+    return hook
+
+
+def _entries(post: dict) -> list[dict]:
+    return list(post["entries"]) if post.get("_type") == "playlist" else [post]
+
+
+def _refuse(post: dict) -> None:
+    """Turn away, before anything is downloaded, what YouTube must not give us."""
+    kind = post.get("_type")
+    if kind in ("url", "url_transparent"):  # a paid video hands over its trailer
+        raise errors_map.error("private_or_removed", "YouTube")
+    live = post.get("live_status") in ("is_live", "is_upcoming", "post_live")
+    if live or post.get("is_live"):
+        raise errors_map.error("live", "YouTube")
+    if (post.get("duration") or 0) > MAX_VIDEO:
+        raise errors_map.error("too_long", "YouTube")
+    if kind == "playlist" or not post.get("formats"):
+        raise errors_map.error("extractor_outdated", "YouTube")
+
+
+def _pick(post: dict, item_index: int | None, source_id: str | None) -> dict:
+    """The video of a post that a job was made from."""
+    entries = _entries(post)
+    videos = [e for e in entries if e.get("formats")]
+    if source_id is not None:
+        for entry in videos:
+            if str(entry.get("id") or post.get("id")) == source_id:
+                return entry
+    elif videos:
+        # A job from before ids were kept: the slides, if any, were counted first.
+        number = (item_index or 1) - 1 - (len(videos) < len(entries))
+        return videos[min(max(number, 0), len(videos) - 1)]
+    raise errors_map.error("private_or_removed")
+
+
+def _download(ydl, url: str, entry: dict, youtube: bool) -> Path:
+    result = _process(ydl, url, entry, youtube)
+    return Path(result["requested_downloads"][0]["filepath"])
+
+
+def _process(ydl, url: str, entry: dict, youtube: bool) -> dict:
+    name = "Youtube" if youtube else "Instagram"
+    extra = {"extractor": name, "extractor_key": name, "webpage_url": url}
+    return ydl.process_ie_result(entry, download=True, extra_info=extra)
+
+
+def _keep_entry(entry: dict, dest: Path, number: int) -> Path | None:
+    """Note down where the video is, before yt-dlp adds its own things to it."""
+    wanted = ("id", "title", "duration", "formats", "http_headers")
+    path = dest / f"entry-{number}.json"
+    try:
+        data = json.dumps({key: entry[key] for key in wanted if key in entry})
+        path.write_text(data, encoding="utf-8")
+    except (TypeError, ValueError, OSError):
+        log.info("could not keep what the site said", exc_info=True)
+        return None
+    return path
+
+
+def _discard_videos(dest: Path) -> None:
+    for leftover in dest.glob("video-*"):
+        leftover.unlink(missing_ok=True)
+
+
 def _discard_sources(dest: Path) -> None:
-    for pattern in ("source-*", "slide-*"):
+    for pattern in ("source-*", "slide-*", "entry-*"):
         for leftover in dest.glob(pattern):
             leftover.unlink(missing_ok=True)
 
@@ -243,17 +398,21 @@ def _slides_item(post: dict, entry: dict, slides: list[Path]) -> MediaItem:
     )
 
 
-def _fetch_video(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | None:
-    """Download one video; None if it turns out to be silent."""
-    result = ydl.process_ie_result(
-        entry,
-        download=True,
-        extra_info={
-            "extractor": "Instagram",
-            "extractor_key": "Instagram",
-            "webpage_url": url,
-        },
-    )
+def _youtube_cover(result: dict, entry: dict, target: Path) -> Path | None:
+    """The best picture there is: yt-dlp lists them worst first."""
+    listed = result.get("thumbnails") or entry.get("thumbnails") or []
+    urls = [t.get("url") for t in reversed(listed)]
+    urls = [url for url in urls if url and thumbnail.allowed(url)]
+    for url in urls[:COVER_TRIES]:
+        if saved := thumbnail.save(url, target):
+            return saved
+    return None
+
+
+def _fetch_sound(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | None:
+    """Download one video's sound; None if it turns out to be silent."""
+    youtube = links.is_youtube(url)
+    result = _process(ydl, url, entry, youtube)
     source = Path(result["requested_downloads"][0]["filepath"])
     try:
         probe = ffmpeg.probe(source)
@@ -265,16 +424,23 @@ def _fetch_video(ydl, url, post, entry, dest: Path, number: int) -> MediaItem | 
 
     caption = entry.get("description") or post.get("description") or None
     author = _author(post, entry)
+    target = dest / f"thumb-{number}.jpg"
+    if youtube:
+        title = _short(entry.get("title"))
+        cover = _youtube_cover(result, entry, target)
+    else:
+        title = _short(caption)
+        cover = thumbnail.save(_cover(entry), target)
     return MediaItem(
         source_id=str(entry.get("id") or post.get("id")),
         index=number,
         count=1,
-        title=_short(caption) or author,
+        title=title or author,
         author=author,
         caption=caption,
         duration=probe.duration or entry.get("duration"),
         audio_path=audio,
-        thumbnail_path=thumbnail.save(_cover(entry), dest / f"thumb-{number}.jpg"),
+        thumbnail_path=cover,
     )
 
 

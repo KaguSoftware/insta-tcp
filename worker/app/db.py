@@ -89,18 +89,28 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (
 
 ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running') OR screen IN ('queued', 'running'))"
 NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
+# A folder and every folder under it.
+INSIDE = (
+    "folder_id IN (WITH RECURSIVE under (id) AS (SELECT ? UNION "
+    "SELECT folders.id FROM folders JOIN under ON folders.parent_id = under.id) "
+    "SELECT id FROM under)"
+)
 
 # Made after the columns, which an older database may still lack.
 INDEXES = f"""
 DROP INDEX IF EXISTS jobs_newest;
 DROP INDEX IF EXISTS jobs_totals;
+DROP INDEX IF EXISTS jobs_sums;
 DROP INDEX IF EXISTS jobs_active;
 CREATE INDEX IF NOT EXISTS jobs_url ON jobs (url);
 CREATE INDEX IF NOT EXISTS jobs_live ON jobs (created_at DESC, item_index)
     WHERE deleted_at IS NULL;
 -- Holds everything stats() reads. deleted_at is last, or SQLite picks this for every list.
-CREATE INDEX IF NOT EXISTS jobs_sums
-    ON jobs (status, translation, screen, created_at, duration, deleted_at) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_tally
+    ON jobs (folder_id, status, translation, screen, created_at, duration, deleted_at)
+    WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_pinned ON jobs (created_at DESC, item_index)
+    WHERE pinned_at IS NOT NULL AND deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_busy ON jobs (queued_at) WHERE {ACTIVE};
 CREATE INDEX IF NOT EXISTS jobs_folder ON jobs (folder_id) WHERE folder_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS highlights_job ON highlights (job_id);
@@ -294,12 +304,27 @@ class Database:
         return to_job(rows[0]) if rows else None
 
     def list_jobs(
-        self, q: str, limit: int, offset: int, folder: str | None = None
+        self,
+        q: str,
+        limit: int,
+        offset: int,
+        folder: str | None = None,
+        inside: bool = False,
+        used: bool | None = None,
+        pinned: bool = False,
     ) -> tuple[list[Job], int]:
+        """`folder` is a folder's id, "none" for what is in no folder, or None for all."""
         where, args = "deleted_at IS NULL", []
-        if folder is not None:
-            where += " AND folder_id = ?"
+        if folder == "none":
+            # The + keeps SQLite walking newest first instead of sorting all of them.
+            where += " AND +folder_id IS NULL"
+        elif folder is not None:
+            where += f" AND {INSIDE}" if inside else " AND folder_id = ?"
             args.append(folder)
+        if used is not None:
+            where += f" AND used_at IS {'NOT NULL' if used else 'NULL'}"
+        if pinned:
+            where += " AND pinned_at IS NOT NULL"
         if q.strip():
             query = match_query(q)
             if query is None:
@@ -316,16 +341,34 @@ class Database:
         page = self.rows(f"{where} {NEWEST} LIMIT ? OFFSET ?", (*args, limit, offset))
         return [to_job(row) for row in page], total
 
+    def mark(self, job_id: str, **fields: object) -> None:
+        """Change what says nothing about the transcript, so updated_at stays."""
+        sets = ", ".join(f"{name} = ?" for name in fields)
+        with self.tx() as conn:
+            conn.execute(
+                f"UPDATE jobs SET {sets} WHERE id = ?", [*fields.values(), job_id]
+            )
+            if "note" in fields:
+                self.reindex(job_id)
+
     def stats(self) -> Stats:
-        row = self.conn.execute(
-            "SELECT count(*) FILTER (WHERE status = 'done') AS transcripts, "
+        rows = self.conn.execute(
+            "SELECT folder_id, count(*) AS jobs, "
+            "count(*) FILTER (WHERE status = 'done') AS transcripts, "
             "total(duration) FILTER (WHERE status = 'done') AS seconds, "
             "count(*) FILTER (WHERE status = 'done' AND created_at >= ?) AS last_week, "
             f"count(*) FILTER (WHERE {ACTIVE}) AS running "
-            "FROM jobs INDEXED BY jobs_sums WHERE deleted_at IS NULL",
+            "FROM jobs INDEXED BY jobs_tally WHERE deleted_at IS NULL GROUP BY folder_id",
             [now(timedelta(days=7))],
-        ).fetchone()
-        return Stats.model_validate(dict(row), by_name=True)
+        ).fetchall()
+        return Stats(
+            transcripts=sum(row["transcripts"] for row in rows),
+            seconds=sum(row["seconds"] for row in rows),
+            last_week=sum(row["last_week"] for row in rows),
+            running=sum(row["running"] for row in rows),
+            unsorted=sum(row["jobs"] for row in rows if row["folder_id"] is None),
+            folders={r["folder_id"]: r["jobs"] for r in rows if r["folder_id"]},
+        )
 
     def snapshot_jobs(self) -> list[Job]:
         # Two indexed lookups; written as one OR, SQLite would walk every job.

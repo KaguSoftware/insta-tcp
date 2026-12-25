@@ -12,6 +12,11 @@ SIZE_CHANGE = 1.35  # a heading is at least this much taller than the text under
 GUTTER = 0.6  # the narrowest space between two columns, in line heights
 COLUMN_LINES = 2
 COLUMN_LETTERS = 8  # on average; narrower than this is numbering, not a column
+# A line that only a program would end or begin like this.
+CODE_LINE = re.compile(
+    r"[{};]$|\)\s*:$|=>|==|^(def|class|import|from \S+ import|const|let|var|function|"
+    r"return|if \(|for \(|npm|pip|git)\b|^[\w.]+ ?= ?\S|^[\w.]+\(.*\)$"
+)
 LIST_ITEM = re.compile(r"(?:[•●▪◦‣✓✔→]|[-–*]\s|\d{1,2}[.)]\s)")
 # Words that keep their hyphen when it falls at the end of a line.
 COMPOUNDS = frozenset(
@@ -24,13 +29,22 @@ CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uff60]")
 
 def text(lines: list[Line]) -> str:
     """Paragraphs separated by a blank line, or "" when there is nothing to read."""
+    return _turkish("\n\n".join(words for words, _ in _blocks(lines, False)))
+
+
+def paragraphs(lines: list[Line]) -> list[tuple[str, float]]:
+    """Each paragraph with the reader's score for it; code keeps its line breaks."""
+    return [(_turkish(words), score) for words, score in _blocks(lines, True)]
+
+
+def _blocks(lines: list[Line], code: bool) -> list[tuple[str, float]]:
     kept = [line for line in lines if _worth_keeping(line)]
     if not kept:
-        return ""
-    paragraphs: list[str] = []
+        return []
+    found = []
     for column in _columns(kept):
-        paragraphs += _paragraphs(_rows(column))
-    return _turkish("\n\n".join(paragraphs))
+        found += _paragraphs(_rows(column), code)
+    return found
 
 
 def _worth_keeping(line: Line) -> bool:
@@ -139,8 +153,8 @@ def _rows(lines: list[Line]) -> list[Line]:
     return joined
 
 
-def _paragraphs(rows: list[Line]) -> list[str]:
-    paragraphs: list[str] = []
+def _paragraphs(rows: list[Line], code: bool) -> list[tuple[str, float]]:
+    paragraphs: list[list[Line]] = []
     heights: list[float] = []  # of the lines in the current paragraph
     previous = None
     for row in rows:
@@ -152,13 +166,25 @@ def _paragraphs(rows: list[Line]) -> list[str]:
             gap = row.top - previous.bottom
             new = gap > PARAGRAPH_GAP * small or large > SIZE_CHANGE * small
         if new:
-            paragraphs.append(words)
+            paragraphs.append([row])
             heights = []
         else:
-            paragraphs[-1] = _join(paragraphs[-1], words)
+            paragraphs[-1].append(row)
         heights.append(_height(row))
         previous = row
-    return paragraphs
+    return [_block(found, code) for found in paragraphs]
+
+
+def _block(rows: list[Line], code: bool) -> tuple[str, float]:
+    words = [row.text.strip() for row in rows]
+    score = sum(row.score * len(row.text) for row in rows)
+    score /= sum(len(row.text) for row in rows)
+    if code and sum(bool(CODE_LINE.search(line)) for line in words) >= 2:
+        return "\n".join(words), score
+    joined = words[0]
+    for line in words[1:]:
+        joined = _join(joined, line)
+    return joined, score
 
 
 def _join(before: str, after: str) -> str:

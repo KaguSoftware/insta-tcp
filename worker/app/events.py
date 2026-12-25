@@ -3,7 +3,8 @@
 import asyncio
 import json
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
 
 PING_SECONDS = 15.0
 QUEUE_SIZE = 1000
@@ -39,6 +40,7 @@ class Hub:
         self._size = queue_size
         self._subscribers: set[Subscriber] = set()
         self._lock = threading.Lock()
+        self._held = threading.local()
         self.closed = False
 
     def subscribe(self) -> Subscriber:
@@ -54,7 +56,22 @@ class Hub:
             self._subscribers.discard(subscriber)
 
     def publish(self, event: str, data: object) -> None:
-        self._send(encode(event, data))
+        held = getattr(self._held, "messages", None)
+        if held is None:
+            self._send(encode(event, data))
+        else:
+            held.append(encode(event, data))
+
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Send what this thread publishes only once the block ends without an error."""
+        self._held.messages = messages = []
+        try:
+            yield
+        finally:
+            self._held.messages = None
+        for message in messages:
+            self._send(message)
 
     def close(self) -> None:
         self.closed = True

@@ -1,6 +1,9 @@
 """Plain text and SubRip downloads."""
 
 import re
+import unicodedata
+
+from app.schemas import Job
 
 from .engine.types import Segment
 
@@ -28,6 +31,57 @@ def slides_txt(segments: list[Segment]) -> str:
         + (f"{text}\n" if (text := segment.text.strip()) else "")
         for segment in segments
     )
+
+
+def one_text(job: Job, original: list[Segment], screen: list[Segment]) -> str:
+    """A transcript as part of a text of several (CONTRACT.md, Text of several)."""
+    head = [f"# {' '.join((job.title or '').split()) or 'Untitled'}"]
+    where = [" ".join(part.split()) for part in (job.author, job.url) if part]
+    if where:
+        head.append(" · ".join(where))
+    said = slides_txt(original) if job.slides else to_txt(original, False)
+    parts = ["\n".join(head) + "\n", said]
+    if shown := "\n\n".join(t for s in screen if (t := s.text.strip())):
+        parts.append(f"On screen:\n{shown}\n")
+    if job.note:
+        parts.append(f"Note:\n{job.note.strip()}\n")
+    return "\n".join(part for part in parts if part)
+
+
+def several_texts(texts: list[str]) -> str:
+    return "\n---\n\n".join(texts)
+
+
+# Names Windows keeps for itself, whatever comes after a dot.
+RESERVED = re.compile(
+    r"(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]) *(\..*)?", re.IGNORECASE
+)
+
+
+def clean_name(title: str | None, fallback: str = "transcript") -> str:
+    """A title as a file name that Windows and a Mac both take."""
+    # Normalise before filtering: NFKC turns fullwidth quotes and semicolons into the
+    # ASCII ones that would end a header's parameter.
+    name = unicodedata.normalize("NFKC", title or "")
+    # Control and format characters include the bidi overrides that disguise extensions.
+    name = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in name)
+    name = re.sub(r'[<>:"/\\|?*]+', " ", name)
+    name = " ".join(name.split())[:80]
+    # A Mac counts a name's length in bytes, and most scripts take several a letter.
+    name = name.encode("utf-8")[:200].decode("utf-8", "ignore").strip(" .")
+    if RESERVED.fullmatch(name):
+        name = f"_{name}"
+    return name or fallback
+
+
+def unique_name(name: str, suffix: str, taken: set[str]) -> str:
+    """Add a number until the name is new. Neither system tells capitals apart."""
+    found, number = name + suffix, 1
+    while unicodedata.normalize("NFC", found).casefold() in taken:
+        number += 1
+        found = f"{name} ({number}){suffix}"
+    taken.add(unicodedata.normalize("NFC", found).casefold())
+    return found
 
 
 def to_srt(segments: list[Segment]) -> str:

@@ -58,7 +58,9 @@ export const permissionAllowed = (permission, url, isMainFrame, port) =>
   PERMISSIONS.includes(permission) && isMainFrame === true && isApp(url, port);
 
 /** A page of the app: what the shell asks for, or where it was before a restart. */
-export const openPath = (path) => (/^\/(new|history|t\/[A-Za-z0-9_-]+)?$/.test(path) ? path : "/");
+export const openPath = (path) =>
+  // The one query there is: a link to add, encoded as by encodeURIComponent.
+  /^\/(new(\?link=[A-Za-z0-9_.~!*'()%-]{1,6000})?|history|unsorted|highlights|[tf]\/[A-Za-z0-9_-]+)?$/.test(path) ? path : "/";
 
 /** A suggested download name that cannot name a folder or a device. */
 export function fileName(name) {

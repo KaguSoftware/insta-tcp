@@ -10,16 +10,17 @@ import { jobName } from "@/lib/format";
 import { isSending } from "@/lib/store";
 import { Bar } from "../shared/Bar";
 import { usePrefetch } from "../transcript/cache";
-import type { Action } from "./actions";
-import { Details, entryMenu, isRunning, returned, rows, Travels, type EntryProps } from "./Entry";
+import { useFail, type Action } from "./actions";
+import { Details, entryMenu, isRunning, returned, rows, Tick, Travels, type EntryProps } from "./Entry";
 
 /** An entry in the grid: its cover, with the title over the foot of the picture. */
-export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, searching = false, onAction }: EntryProps) {
+export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, searching = false, selecting = false, picked = false, onAction }: EntryProps) {
   const reduced = useReducedMotion();
   const still = searching || Boolean(reduced);
   const [item, setItem] = useState<HTMLLIElement | null>(null);
   const [broken, setBroken] = useState<string | null>(null);
   const ahead = usePrefetch(job);
+  const fail = useFail();
   const name = jobName(job);
   const running = isRunning(job);
   const sending = isSending(job);
@@ -40,6 +41,7 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
       }}
       layout={still ? false : "position"}
       layoutDependency={place}
+      data-item={sending ? undefined : job.id}
       variants={rows}
       custom={{ still, instant: sending }}
       initial={!still && (sending || returned.has(job.id)) ? "arriving" : false}
@@ -74,6 +76,8 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
           <Link
             href={`/t/${job.id}`}
             data-row={job.id}
+            role={selecting ? "checkbox" : undefined}
+            aria-checked={selecting ? picked : undefined}
             // The whole tile is the link; the more button sits above it.
             className="block outline-none after:absolute after:inset-0 focus-visible:outline-none"
           >
@@ -86,13 +90,18 @@ export const Tile = memo(function Tile({ ref, job, gettingModel, place, names, s
         {running ? <Bar value={job.progress ?? 0} className="absolute inset-x-3 bottom-1" /> : null}
       </div>
       {/* Above the picture, which would hide a ring drawn on the link. */}
-      <span aria-hidden className="tile-ring" />
-      {sending ? null : (
+      <span aria-hidden className={`tile-ring ${picked ? "tile-picked" : ""}`} />
+      {selecting && !sending ? (
+        <span aria-hidden className="pointer-events-none absolute top-2.5 right-2.5 z-10 grid size-7 place-items-center rounded-full bg-surface text-text">
+          <Tick on={picked} />
+        </span>
+      ) : null}
+      {sending || selecting ? null : (
         <Menu
           trigger={
             <IconButton icon="more" size="sm" label={`More for ${name}`} className={`absolute! top-1.5 right-1.5 z-10 ${pictured ? "picture-button" : ""}`} />
           }
-          items={entryMenu(job, act)}
+          items={entryMenu(job, act, fail)}
         />
       )}
     </motion.li>

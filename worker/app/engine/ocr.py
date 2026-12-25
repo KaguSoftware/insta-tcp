@@ -42,9 +42,11 @@ def load():
     return rapidocr.RapidOCR(params=params | {"Global.log_level": "critical"})
 
 
-def lines(reader, picture: Path) -> list[Line]:
+def lines(reader, picture: Path | bytes) -> list[Line]:
+    """picture is a file, or what such a file holds."""
     # Bytes, not the path: it treats some strings as web addresses.
-    result = reader(Path(picture).read_bytes())
+    data = picture if isinstance(picture, bytes) else Path(picture).read_bytes()
+    result = reader(data)
     if result.txts is None:
         return []
     found = []

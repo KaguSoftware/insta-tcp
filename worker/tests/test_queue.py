@@ -87,6 +87,8 @@ def test_carousel_downloads_once(api, engine, tmp_path):
             (j := api.client.get("/api/jobs").json()["jobs"])
             and len(j) == 3
             and all(x["status"] == "done" for x in j)
+            # The video is there while its text is being read.
+            and all(x["screen"] == "done" for x in j)
             and j
         )
     )

@@ -72,26 +72,36 @@ export function InProgress() {
   );
 }
 
-const STEPS = [
-  "Copy the link of a reel, carousel or post on Instagram.",
-  "Press Paste link here, or choose a video from this computer.",
-  "Press Transcribe and read the words as they arrive, from the sound or the pictures.",
-];
+const COPY = "Copy the link of a reel, carousel or post on Instagram, or of a video on YouTube.";
+const READ = "Press Transcribe and read the words as they arrive, from the sound or the pictures.";
 
-export function Steps() {
+/** `files` is whether this page has Choose a file. Dropping works on every page. */
+export function Steps({ files = false }: { files?: boolean }) {
   const ready = useStore((s) => s.ready);
   const jobs = useJobs();
   if (!ready || jobs.length) return null;
+  const steps = [
+    COPY,
+    files ? (
+      "Press Paste link here, or choose a video from this computer."
+    ) : (
+      <>
+        Press Paste link here. For a video from this computer, open New<span className="pointer-coarse:hidden"> or drop the file on this page</span>.
+      </>
+    ),
+    READ,
+  ];
   return (
     <section aria-label="How it works">
       <h2 className={heading}>How it works</h2>
       <ol className="mt-2 flex flex-col gap-2 text-muted">
-        {STEPS.map((step, i) => (
-          <li key={step} className="grid grid-cols-[1.5rem_1fr]">
+        {steps.map((step, i) => (
+          <li key={i} className="grid grid-cols-[1.5rem_1fr]">
             <span aria-hidden className="tabular-nums">
               {i + 1}
             </span>
-            {step}
+            {/* One cell, or a sentence in pieces would take several. */}
+            <span>{step}</span>
           </li>
         ))}
       </ol>

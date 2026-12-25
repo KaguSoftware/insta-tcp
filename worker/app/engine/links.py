@@ -1,7 +1,7 @@
 """Which links we accept, and where Instagram's share links lead."""
 
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from curl_cffi import requests
 
@@ -9,6 +9,11 @@ from ..errors import AppError
 from .errors_map import error
 
 HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com"}
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
+SHORT_HOST = "youtu.be"
+YOUTUBE_PATHS = {"shorts", "live", "embed"}
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+YOUTUBE = "https://www.youtube.com/watch?v="
 CANONICAL = {"p": "p", "reel": "reel", "reels": "reel", "tv": "tv"}
 NOT_USERNAMES = {"stories", "explore", "accounts", "share", "p", "reel", "reels", "tv"}
 CODE = re.compile(r"[A-Za-z0-9_-]+")
@@ -19,8 +24,8 @@ MAX_HOPS = 5
 def _invalid() -> AppError:
     return AppError(
         "invalid_url",
-        "That is not an Instagram link.",
-        "Paste a link such as https://www.instagram.com/reel/…",
+        "That is not an Instagram or YouTube link.",
+        "Paste a link such as https://www.instagram.com/reel/… or https://youtu.be/…",
     )
 
 
@@ -30,6 +35,34 @@ def _unsupported() -> AppError:
         "That Instagram page is not a post.",
         "Paste the link of a reel or a post. Stories and profiles are not supported.",
     )
+
+
+def _not_a_video() -> AppError:
+    return AppError(
+        "unsupported_url",
+        "That YouTube page is not a single video.",
+        "Paste the link of one video. Playlists and channels are not supported.",
+    )
+
+
+def is_youtube(url: str) -> bool:
+    """For an address that normalise_url returned."""
+    return url.startswith(YOUTUBE)
+
+
+def _youtube(parts) -> str:
+    path = [p for p in parts.path.split("/") if p]
+    if parts.netloc.lower() == SHORT_HOST:
+        found = path if len(path) == 1 else []
+    elif path == ["watch"]:
+        # list=, t=, si= and the rest say nothing about which video it is.
+        found = parse_qs(parts.query).get("v", [])
+    else:
+        found = path[1:] if len(path) == 2 and path[0] in YOUTUBE_PATHS else []
+    # "videoseries" is how a whole playlist is embedded, and is also 11 letters.
+    if len(found) != 1 or found[0] == "videoseries" or not VIDEO_ID.fullmatch(found[0]):
+        raise _not_a_video()
+    return YOUTUBE + found[0]
 
 
 def normalise_url(raw: str) -> str:
@@ -47,7 +80,12 @@ def normalise_url(raw: str) -> str:
     except ValueError:
         raise _invalid() from None
     # Comparing the whole netloc also rejects userinfo, ports and lookalike hosts.
-    if parts.scheme not in ("http", "https") or parts.netloc.lower() not in HOSTS:
+    host = parts.netloc.lower()
+    if parts.scheme not in ("http", "https"):
+        raise _invalid()
+    if host in YOUTUBE_HOSTS or host == SHORT_HOST:
+        return _youtube(parts)
+    if host not in HOSTS:
         raise _invalid()
 
     path = [p for p in parts.path.split("/") if p]

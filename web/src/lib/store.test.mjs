@@ -1,7 +1,7 @@
 // node --test src/lib/*.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initial, liveKey, shortcode, withEvent, withJob } from "./store.ts";
+import { initial, liveKey, merged, shortcode, withEvent, withJob } from "./store.ts";
 
 const job = (patch) => ({ id: "a", status: "transcribing", translation: "none", updatedAt: "2026-01-01T00:00:02Z", ...patch });
 const line = (id, text) => ({ id, start: id, end: id + 1, text, words: [] });
@@ -48,4 +48,16 @@ test("a post is the same post however its address is written", () => {
   assert.equal(shortcode("https://www.instagram.com/reel/Ab-1/?igsh=x"), "Ab-1");
   assert.equal(shortcode("https://instagram.com/someone/reel/Ab-1"), "Ab-1");
   assert.equal(shortcode("https://www.instagram.com/someone/"), null);
+  for (const url of ["https://youtu.be/dQw4w9WgXcQ?si=x", "youtube.com/shorts/dQw4w9WgXcQ", "https://www.youtube.com/watch?t=1&v=dQw4w9WgXcQ"]) {
+    assert.equal(shortcode(url), "dQw4w9WgXcQ");
+  }
+  assert.equal(shortcode("https://www.youtube.com/@someone"), null);
+});
+
+test("a fetched list gives way to what the page knows now", () => {
+  const made = (id, createdAt, usedAt = null) => ({ id, createdAt, usedAt, itemIndex: null });
+  const live = [made("a", "2026-01-03"), made("b", "2026-01-02", "now")];
+  const found = [made("b", "2026-01-02"), made("c", "2026-01-01"), made("d", "2025-01-01")];
+  const unused = merged(live, found, new Set(["d"]), (job) => !job.usedAt);
+  assert.deepEqual(unused.map((job) => job.id), ["a", "c"]);
 });

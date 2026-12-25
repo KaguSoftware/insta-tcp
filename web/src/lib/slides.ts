@@ -11,6 +11,24 @@ export function slideParagraphs(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Names a paragraph of a slide or of the on-screen text, where it is drawn and where it is selected. */
+export const paragraphKey = (segment: number, paragraph: number) => `${segment}:${paragraph}`;
+
+export function paragraphRuns(segments: readonly Pick<Segment, "id" | "text">[]): { key: string; text: string }[] {
+  return segments.flatMap((segment) => slideParagraphs(segment.text).map((text, p) => ({ key: paragraphKey(segment.id, p), text })));
+}
+
+/** The text shown in a video, as plain text. With `stamp`, each text leads with when it appears. */
+export function screenText(segments: readonly Pick<Segment, "start" | "text">[], stamp?: (seconds: number) => string): string {
+  return segments
+    .map((segment) => {
+      const words = slideParagraphs(segment.text).join("\n\n");
+      return words && stamp ? `${stamp(segment.start)}  ${words}` : words;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 /** Between two slides, so they stay apart wherever the text is pasted. */
 const BETWEEN = "\n\n---\n\n";
 

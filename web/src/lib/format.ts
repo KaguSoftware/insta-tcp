@@ -184,8 +184,11 @@ export function dayGroup(iso: string, now = new Date()): string {
   return then.getFullYear() === now.getFullYear() ? month : `${month} ${then.getFullYear()}`;
 }
 
-/** Every Instagram link in a piece of text, without the punctuation around it. */
-export function instagramLinks(text: string): string[] {
-  const found = text.match(/(?:https?:\/\/)?(?<![\w.-])(?:www\.)?instagram\.com\/[^\s,<>"']+/gi) ?? [];
+const LINK =
+  /(?:https?:\/\/)?(?<![\w.-])(?:(?:www|m)\.)?(?:instagram\.com\/|youtu\.be\/[\w-]{11}|youtube(?:-nocookie)?\.com\/(?:(?:shorts|live|embed)\/[\w-]{11}|watch\?(?:[^\s,<>"'#]*&)?v=[\w-]{11}))[^\s,<>"']*/gi;
+
+/** Every Instagram link and YouTube video link in a piece of text, without the punctuation around it. */
+export function postLinks(text: string): string[] {
+  const found = text.match(LINK) ?? [];
   return [...new Set(found.map((link) => link.replace(/[.;:!?)\]]+$/, "")))];
 }

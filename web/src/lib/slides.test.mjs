@@ -1,7 +1,7 @@
 // node --test src/lib/slides.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escapeHtml, slideCount, slideParagraphs, slidesHtml, slidesText } from "./slides.ts";
+import { escapeHtml, paragraphRuns, screenText, slideCount, slideParagraphs, slidesHtml, slidesText } from "./slides.ts";
 
 const slides = (...texts) => texts.map((text) => ({ text }));
 
@@ -38,4 +38,15 @@ test("html holds every picture in order, each before its own text", () => {
       '<p><img src="data:image/jpeg;base64,CCC" alt="Slide 3" width="540"></p><p dir="auto">Last</p><p dir="auto">words</p>',
     ].join("\n"),
   );
+});
+
+test("on-screen text, with and without times", () => {
+  const list = [
+    { id: 0, start: 1, text: "Buy now\n\nToday" },
+    { id: 1, start: 5, text: "" },
+    { id: 2, start: 65, text: "Bye" },
+  ];
+  assert.equal(screenText(list), "Buy now\n\nToday\n\nBye");
+  assert.equal(screenText(list, (s) => `${s}s`), "1s  Buy now\n\nToday\n\n65s  Bye");
+  assert.deepEqual(paragraphRuns(list).map((r) => r.key), ["0:0", "0:1", "2:0"]);
 });

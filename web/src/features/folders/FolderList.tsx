@@ -5,8 +5,9 @@ import { usePathname } from "next/navigation";
 import { useMemo } from "react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
-import { folderPath, outline } from "@/lib/folders";
+import { countIn, folderPath, outline } from "@/lib/folders";
 import { set } from "@/lib/store";
+import { useStats } from "../library/stats";
 import { useStore } from "../shared/useStore";
 
 /** The sidebar's folders, subfolders indented under the one that holds them. */
@@ -14,6 +15,7 @@ export function FolderList() {
   const path = usePathname();
   const folders = useStore((s) => s.folders);
   const ready = useStore((s) => s.ready);
+  const counts = useStats()?.folders;
   const all = useMemo(() => outline(folders), [folders]);
   return (
     <nav aria-label="Folders" className="px-3 pb-3">
@@ -43,6 +45,8 @@ export function FolderList() {
               <span dir="auto" className="min-w-0 flex-1 truncate text-left">
                 {folder.name}
               </span>
+              {/* Always there, so a number arriving moves nothing. */}
+              <span className="min-w-6 shrink-0 text-right text-xs text-muted tabular-nums">{counts ? countIn(folders, counts, folder.id) || "" : ""}</span>
             </Link>
           </li>
         ))}

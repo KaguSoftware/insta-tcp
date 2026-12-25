@@ -32,3 +32,8 @@ export function foldersAround(folders: readonly Folder[], folder: Folder): Folde
   }
   return out;
 }
+
+/** How many transcripts a folder holds, those in its subfolders included. `counts` is what is directly in each. */
+export function countIn(folders: readonly Folder[], counts: Readonly<Record<string, number>>, id: string): number {
+  return foldersIn(folders, id).reduce((sum, folder) => sum + countIn(folders, counts, folder.id), counts[id] ?? 0);
+}

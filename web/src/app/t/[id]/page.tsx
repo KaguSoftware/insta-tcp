@@ -8,12 +8,14 @@ const slide = (way: "enter" | "exit") => ({
   default: "none",
 });
 
-export default async function Page({ params }: PageProps<"/t/[id]">) {
+export default async function Page({ params, searchParams }: PageProps<"/t/[id]">) {
   const { id } = await params;
+  // A highlight to open the page at, from the list of them.
+  const { h } = await searchParams;
   return (
     <ViewTransition key={id} enter={slide("enter")} exit={slide("exit")} default="none">
       <div>
-        <TranscriptScreen id={id} />
+        <TranscriptScreen id={id} focus={typeof h === "string" ? h : undefined} />
       </div>
     </ViewTransition>
   );

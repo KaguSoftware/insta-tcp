@@ -2,8 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { slideParagraphs } from "@/lib/slides";
+import type { Marks } from "@/lib/highlights";
+import { paragraphKey, slideParagraphs } from "@/lib/slides";
 import type { Job, Segment } from "@/lib/types";
+import { Marked } from "./Marked";
 
 /**
  * One slide's picture in a 4:5 frame that is there before it arrives. Any other
@@ -32,6 +34,7 @@ export function Slides({
   segments,
   running,
   cat,
+  marks,
 }: {
   job: Job;
   count: number;
@@ -39,6 +42,8 @@ export function Slides({
   running: boolean;
   /** Waits where the next words will appear. */
   cat: ReactNode;
+  /** What the reader highlighted. */
+  marks: Marks;
 }) {
   const texts = new Map(segments.map((segment) => [segment.id, segment.text]));
   // Only words that arrive in front of the reader fade in.
@@ -46,7 +51,7 @@ export function Slides({
   const next = running ? Array.from({ length: count }, (_, i) => i).find((i) => !texts.has(i)) : undefined;
 
   return (
-    <ol aria-label="Slides" className="[--slide-scale:1] sm:[--slide-scale:0.9]">
+    <ol aria-label="Slides" data-hl="original" className="[--slide-scale:1] sm:[--slide-scale:0.9]">
       {Array.from({ length: count }, (_, i) => {
         const text = texts.get(i);
         return (
@@ -72,8 +77,8 @@ export function Slides({
                 >
                   {text.trim() ? (
                     slideParagraphs(text).map((paragraph, p) => (
-                      <p key={p} dir="auto" className="mb-[0.8em] whitespace-pre-line last:mb-0">
-                        {paragraph}
+                      <p key={p} data-run={paragraphKey(i, p)} dir="auto" className="mb-[0.8em] whitespace-pre-line last:mb-0">
+                        <Marked text={paragraph} pieces={marks.pieces.get(paragraphKey(i, p))} />
                       </p>
                     ))
                   ) : (

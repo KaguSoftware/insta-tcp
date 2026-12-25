@@ -6,11 +6,13 @@ import { Mascot, type MascotState } from "@/components/mascot";
 import { CopyIcon, PlayPauseIcon } from "@/components/icons";
 import { Button, IconButton, Menu, SegmentedControl, Tooltip, useToast, type MenuItem } from "@/components/ui";
 import { api, toApiError } from "@/lib/api";
-import { direction, jobName, languageName, percent, plainText, sentenceAt, spoken, toParagraphs, toSentences } from "@/lib/format";
-import { slideCount, slidesHtml, slidesText } from "@/lib/slides";
+import { clock, direction, jobName, languageName, percent, plainText, sentenceAt, spoken, toParagraphs, toSentences } from "@/lib/format";
+import { layoutOf, marksOf, NO_MARKS, type Layout } from "@/lib/highlights";
+import { paragraphRuns, screenText, slideCount, slidesHtml, slidesText } from "@/lib/slides";
 import { getState, hide, isSending, newestFirst, set, upsert } from "@/lib/store";
-import type { Job, TranscriptLang } from "@/lib/types";
+import type { Job, TextLang, TranscriptLang } from "@/lib/types";
 import { Cover, folderItem } from "../library/Entry";
+import { pinItem, usedItem } from "../library/marks";
 import { goNew, HISTORY } from "../shared/nav";
 import { Reading } from "../shared/Reading";
 import { ariaKeys, keyLabel, useShortcut } from "../shared/shortcuts";
@@ -21,10 +23,14 @@ import { useStore } from "../shared/useStore";
 import { seek, toggle, useAudio } from "./audio";
 import { prefetch } from "./cache";
 import { canAwaitCopy, copyRich, copyText } from "./clipboard";
+import { HighlightBar } from "./HighlightBar";
+import { Note } from "./Note";
 import { usePictures } from "./pictures";
 import { Player } from "./Player";
+import { Screen } from "./Screen";
 import { useFollow, usePlace, useStayAtBottom } from "./scroll";
 import { Slides } from "./Slides";
+import { useHighlights } from "./useHighlights";
 import { useJob } from "./useJob";
 import { useLines } from "./useLines";
 import { Words } from "./Words";
@@ -72,10 +78,23 @@ function useStuck(strip: HTMLElement | null) {
   return stuck;
 }
 
-export function TranscriptScreen({ id }: { id: string }) {
+/** Scrolls to a highlight and shows it briefly. False when it is not on the page. */
+function show(id: string) {
+  const nodes = document.querySelectorAll<HTMLElement>(`[data-h~="${CSS.escape(id)}"]`);
+  if (!nodes.length) return false;
+  const centre = () => nodes[0].scrollIntoView({ block: "center", behavior: "instant" });
+  centre();
+  // Paragraphs far off screen are only estimated until they come near.
+  requestAnimationFrame(centre);
+  nodes.forEach((node) => node.classList.add("hl-flash"));
+  setTimeout(() => nodes.forEach((node) => node.classList.remove("hl-flash")), 1800);
+  return true;
+}
+
+export function TranscriptScreen({ id, focus }: { id: string; focus?: string }) {
   const router = useRouter();
   const { job, missing } = useJob(id);
-  if (job) return <Reader job={job} />;
+  if (job) return <Reader job={job} focus={focus} />;
   return (
     <main className={`${column} pt-8 pb-24 lg:pt-16`} style={width}>
       <title>insa-url</title>
@@ -90,7 +109,7 @@ export function TranscriptScreen({ id }: { id: string }) {
   );
 }
 
-function Reader({ job }: { job: Job }) {
+function Reader({ job, focus }: { job: Job; focus?: string }) {
   const router = useRouter();
   const phone = usePhone();
   const { toast } = useToast();
@@ -135,9 +154,37 @@ function Reader({ job }: { job: Job }) {
   const paragraphs = useMemo(() => toParagraphs(sentences), [sentences]);
   const flat = useMemo(() => paragraphs.flatMap((p) => p.sentences), [paragraphs]);
   const silent = !slides && done && lines.complete && !lines.original.length;
-  const readable = done && !silent;
+  const onScreen = useMemo(() => (slides ? [] : (lines.screen ?? []).filter((s) => s.text.trim())), [slides, lines.screen]);
+  /** No speech, so the text shown in the video is the transcript. */
+  const screenOnly = silent && job.screen === "done" && onScreen.length > 0;
+  const screenTakesOver = silent && (job.screen === "queued" || job.screen === "running" || job.screen === "error" || screenOnly);
+  const readable = done && (!silent || screenOnly);
 
-  const playable = done && job.hasAudio && !silent;
+  const playable = done && job.hasAudio && (!silent || screenOnly);
+
+  const highlights = useHighlights(job.id);
+  const marked = done && lines.complete;
+  // Which characters on screen are which in the segments, for the text being read and the one on screen.
+  const layouts = useMemo(() => {
+    const made: Partial<Record<TextLang, Layout>> = {};
+    return (kind: TextLang): Layout | null => {
+      if (!marked) return null;
+      if (kind === "screen") return (made.screen ??= layoutOf(onScreen, paragraphRuns(onScreen)));
+      if (kind !== lang) return null;
+      return (made[kind] ??= layoutOf(segments, slides ? paragraphRuns(segments) : flat));
+    };
+  }, [marked, onScreen, lang, segments, slides, flat]);
+  const marksFor = useCallback(
+    (kind: TextLang) => {
+      const list = highlights.list.filter((h) => h.lang === kind);
+      const layout = list.length ? layouts(kind) : null;
+      return layout ? marksOf(layout, list) : NO_MARKS;
+    },
+    [highlights.list, layouts],
+  );
+  const marks = useMemo(() => marksFor(lang), [marksFor, lang]);
+  const screenMarks = useMemo(() => marksFor("screen"), [marksFor]);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   const at = useAudio(audio, (a) => (a.paused && a.currentTime === 0 ? -1 : sentenceAt(flat, a.currentTime)), -1);
   const active = flat[at]?.key ?? null;
   const playing = useAudio(audio, (a) => !a.paused, false);
@@ -157,6 +204,30 @@ function Reader({ job }: { job: Job }) {
     });
     return () => clearTimeout(timer);
   }, [next, lang, keepPlace]);
+
+  // Opened from the list of highlights: go to that one, in the text that has it.
+  const jumped = useRef(false);
+  const reachable = highlights.loaded && lines.complete && job.screen !== "queued" && job.screen !== "running";
+  useEffect(() => {
+    if (!focus || jumped.current || !reachable) return;
+    const found = highlights.list.find((h) => h.id === focus);
+    // A tick later, so the words are drawn and the reader's old place has been restored.
+    const timer = setTimeout(() => {
+      if (found?.lang === "english" && lang !== "english" && job.translation === "done") {
+        setWanted(true);
+        return;
+      }
+      if (found?.lang === "original" && lang !== "original") {
+        setWanted(false);
+        return;
+      }
+      if (found?.lang === "screen" && job.screen === "done" && !lines.screen) return;
+      jumped.current = true;
+      history.replaceState(history.state, "", location.pathname);
+      if (!found || !show(found.id)) toast({ title: "Those words are not in this transcript any more." });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [focus, reachable, highlights.list, lang, job.translation, job.screen, lines.screen, toast]);
 
   // Once this one is here, the ones above and below are fetched for Alt and an arrow.
   const settled = lines.complete;
@@ -281,12 +352,52 @@ function Reader({ job }: { job: Job }) {
     }
     setCopied(true);
     try {
-      await copyText(plainText(paragraphs, times));
+      await copyText(screenOnly ? screenText(onScreen, times ? clock : undefined) : plainText(paragraphs, times));
     } catch {
       setCopied(false);
       toast({ title: "Could not copy.", description: "Select the text and copy it yourself.", tone: "danger" });
     }
-  }, [slides, lines.original, paragraphs, times, toast]);
+  }, [slides, lines.original, paragraphs, screenOnly, onScreen, times, toast]);
+
+  const copyScreen = async () => {
+    try {
+      await copyText(screenText(onScreen));
+      toast({ title: "Copied" });
+    } catch {
+      toast({ title: "Could not copy.", description: "Select the text and copy it yourself.", tone: "danger" });
+    }
+  };
+
+  const readScreen = async () => {
+    const before = job;
+    upsert({ ...before, screen: "queued", screenProgress: null, screenError: null });
+    try {
+      upsert(await api.readScreen(job.id));
+    } catch (cause) {
+      upsert(before);
+      fail(cause);
+    }
+  };
+
+  const stopScreen = async () => {
+    const before = job;
+    upsert({ ...before, screen: "none", screenProgress: null });
+    try {
+      upsert(await api.cancel(job.id));
+    } catch (cause) {
+      upsert(before);
+      fail(cause);
+    }
+  };
+
+  /** The server's export holds speech only, so the text on screen is saved from here. */
+  const saveScreen = (stamped: boolean) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([screenText(onScreen, stamped ? clock : undefined) + "\n"], { type: "text/plain;charset=utf-8" }));
+    a.download = `${jobName(job).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 80) || "Transcript"}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  };
 
   const copyWithImages = async () => {
     if (copying) return;
@@ -347,10 +458,20 @@ function Reader({ job }: { job: Job }) {
   };
 
   const name = jobName(job);
+  const youtube = job.kind === "youtube";
   const folder = folders.find((f) => f.id === job.folderId);
   const language = languageName(job.language);
   const facts = [
-    job.author ? `From ${job.author.startsWith("@") ? job.author : `@${job.author}`}` : job.kind === "file" ? "From a file" : null,
+    youtube
+      ? // A channel's name is a name, not a handle.
+        job.author
+        ? `From ${job.author} on YouTube`
+        : "From YouTube"
+      : job.author
+        ? `From ${job.author.startsWith("@") ? job.author : `@${job.author}`}`
+        : job.kind === "file"
+          ? "From a file"
+          : null,
     slides ? slideCount(slides) : null,
     job.duration ? spoken(job.duration) : null,
     foreign && language ? `in ${language}` : null,
@@ -367,7 +488,7 @@ function Reader({ job }: { job: Job }) {
         ? ["Downloading the speech model", model.transcribe.progress]
         : job.status === "downloading"
           ? // Until it has arrived, a post may turn out to be slides or a video.
-            [slides ? "Getting the slides" : job.url?.includes("/reel") ? "Getting the video" : "Getting the post", job.progress]
+            [slides ? "Getting the slides" : youtube || job.url?.includes("/reel") ? "Getting the video" : "Getting the post", job.progress]
           : [slides ? "Reading the slides" : "Listening", job.progress]
     : translating
       ? model.translate.state === "downloading"
@@ -394,13 +515,20 @@ function Reader({ job }: { job: Job }) {
 
   const items: MenuItem[] = [
     ...(phone ? [{ label: "Text and theme", icon: "settings" as const, opens: true, onSelect: () => setAa(true) }] : []),
-    ...(job.url ? [{ label: "Open original post", icon: "link" as const, onSelect: () => void window.open(job.url!, "_blank", "noopener,noreferrer") }] : []),
+    ...(job.url ? [{ label: youtube ? "Open original video" : "Open original post", icon: "link" as const, onSelect: () => void window.open(job.url!, "_blank", "noopener,noreferrer") }] : []),
     ...(job.caption ? [{ label: caption ? "Hide caption" : "Show caption", icon: "caption" as const, onSelect: () => setCaption(!caption) }] : []),
+    ...(done && job.url && !slides && (job.screen === "none" || job.screen === "error")
+      ? [{ label: "Read on-screen text", icon: "screen" as const, onSelect: () => void readScreen() }]
+      : []),
+    ...(done && job.url && !slides && job.screen === "done" ? [{ label: "Read on-screen text again", icon: "screen" as const, onSelect: () => void readScreen() }] : []),
+    ...(!silent && onScreen.length && job.screen === "done" ? [{ label: "Copy on-screen text", icon: "copy" as const, onSelect: () => void copyScreen() }] : []),
+    pinItem(job, fail),
+    usedItem(job, fail),
     folderItem(job),
     { label: "Delete", icon: "trash", danger: true, shortcut: keyLabel("delete"), onSelect: remove },
   ];
   const more = <Menu trigger={<IconButton icon="more" label="More" variant="secondary" />} items={items} />;
-  const onTimes = readable && !slides
+  const onTimes = readable && !slides && !screenOnly
     ? (on: boolean) => {
         keepPlace();
         setTimes(on);
@@ -411,11 +539,11 @@ function Reader({ job }: { job: Job }) {
     keepPlace();
     setTimes(!times);
   };
-  const copyable = slides ? lines.complete : paragraphs.length > 0;
+  const copyable = slides ? lines.complete : screenOnly || paragraphs.length > 0;
   useShortcut("copy", () => (slides ? setCopyMenu(true) : void copy()), readable && copyable);
   useShortcut("export", () => setExporting(true), readable);
-  useShortcut("times", flip, readable && !slides);
-  useShortcut("language", () => choose(wanted && job.translation !== "error" ? "original" : "english"), readable && foreign);
+  useShortcut("times", flip, readable && !slides && !screenOnly);
+  useShortcut("language", () => choose(wanted && job.translation !== "error" ? "original" : "english"), readable && foreign && !screenOnly);
   useShortcut("delete", remove);
 
   const arrive = sawRun ? " arrive" : "";
@@ -440,7 +568,12 @@ function Reader({ job }: { job: Job }) {
         </Button>
       }
       items={
-        slides
+        screenOnly
+          ? [
+              { label: "Text", onSelect: () => saveScreen(false) },
+              { label: "Text with times", onSelect: () => saveScreen(true) },
+            ]
+          : slides
           ? [
               { label: "Text", onSelect: () => save("txt", false) },
               { label: "Images and text (ZIP)", onSelect: () => save("zip", false) },
@@ -469,7 +602,7 @@ function Reader({ job }: { job: Job }) {
     </Button>
   );
   const languages =
-    readable && foreign ? (
+    readable && foreign && !screenOnly ? (
       <Tooltip content="Original or English" shortcut={keyLabel("language")}>
         <SegmentedControl
           label="Language"
@@ -507,6 +640,7 @@ function Reader({ job }: { job: Job }) {
               {facts.join(", ")}
               {facts.length ? "." : ""}
             </p>
+            <Note key={job.id} job={job} />
           </div>
         </div>
 
@@ -599,7 +733,7 @@ function Reader({ job }: { job: Job }) {
 
           {/* The gap above the words is always there, so "Translating" moves nothing. */}
           <div className="h-10 pt-2">{translating ? <p>{status}</p> : null}</div>
-          <div>
+          <div ref={setContent}>
             {job.status === "error" ? (
               <StateMessage state="error" title={job.error?.message ?? "This one did not work."} hint={job.error?.hint}>
                 <Button variant="primary" icon="retry" onClick={() => run("retry")}>
@@ -612,11 +746,17 @@ function Reader({ job }: { job: Job }) {
                   Try again
                 </Button>
               </StateMessage>
-            ) : silent ? (
-              <StateMessage title="No speech was found in this video.">
-                <Button variant="primary" icon="plus" onClick={() => goNew(`/t/${job.id}`, router.push)}>
-                  Try another one
-                </Button>
+            ) : silent && !screenTakesOver ? (
+              <StateMessage title="No speech was found in this video." hint={job.screen === "done" && lines.screen ? "No text is shown in it either." : undefined}>
+                {job.url && job.screen === "none" ? (
+                  <Button variant="primary" icon="screen" onClick={() => void readScreen()}>
+                    Read on-screen text
+                  </Button>
+                ) : (
+                  <Button variant="primary" icon="plus" onClick={() => goNew(`/t/${job.id}`, router.push)}>
+                    Try another one
+                  </Button>
+                )}
               </StateMessage>
             ) : lines.failure ? (
               <StateMessage state="error" title={lines.failure.message} hint={lines.failure.hint}>
@@ -632,9 +772,12 @@ function Reader({ job }: { job: Job }) {
                   segments={lines.original}
                   running={running}
                   cat={cat ? <Mascot state={cat} size={72} tail="up" /> : null}
+                  marks={marks}
                 />
                 {cat && !running ? <Mascot state={cat} size={72} tail="up" /> : null}
               </>
+            ) : silent ? (
+              <Screen job={job} segments={lines.screen} marks={screenMarks} playable={playable} alone onPlay={onPlay} onRead={() => void readScreen()} onCancel={() => void stopScreen()} />
             ) : (
               <>
                 <Words
@@ -646,13 +789,18 @@ function Reader({ job }: { job: Job }) {
                   dir={lang === "english" ? "auto" : direction(job.language)}
                   onPlay={onPlay}
                   running={running}
+                  kind={lang}
+                  marks={marks}
+                  long={(job.duration ?? 0) >= 3600}
                 />
                 {cat ? <Mascot state={cat} size={72} tail="up" /> : null}
+                {done ? <Screen job={job} segments={lines.screen} marks={screenMarks} playable={playable} alone={false} onPlay={onPlay} onRead={() => void readScreen()} onCancel={() => void stopScreen()} /> : null}
               </>
             )}
           </div>
         </div>
       </main>
+      <HighlightBar root={content} layoutFor={layouts} highlights={highlights.list} add={highlights.add} setNote={highlights.setNote} />
       {playable ? (
         <>
           <audio ref={setAudio} src={api.audioUrl(job.id)} preload="metadata" onPlay={() => setOpen(true)} />

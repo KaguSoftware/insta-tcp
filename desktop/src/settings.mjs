@@ -6,6 +6,8 @@ import { dirname } from "node:path";
 export const DEFAULTS = {
   closeToTray: true,
   openAtLogin: false,
+  // A Mac may ask for permission when an app reads the clipboard by itself.
+  offerLinks: process.platform !== "darwin",
   theme: "dark",
   bounds: null,
   maximized: false,

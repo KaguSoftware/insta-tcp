@@ -94,7 +94,7 @@ test("links, permissions, paths and download names", () => {
   assert.ok(!guards.permissionAllowed("clipboard-read", "https://example.com/", true, port));
   assert.equal(guards.openPath("/t/0123abc"), "/t/0123abc");
   assert.equal(guards.openPath("/new"), "/new");
-  assert.equal(guards.openPath("/history"), "/history");
+  for (const path of ["/history", "/unsorted", "/highlights", "/f/0123abc"]) assert.equal(guards.openPath(path), path);
   assert.equal(guards.openPath("//example.com"), "/");
   assert.equal(guards.fileName("..\\..\\a:b.txt"), "_.._a_b.txt");
   assert.equal(guards.fileName("con.txt"), "_con.txt");

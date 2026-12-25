@@ -10,6 +10,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from app.errors import AppError
+from app.library import Library
 from app.queue import JOB_ID, Queue, missing
 
 log = logging.getLogger("insa.api")
@@ -17,6 +18,10 @@ log = logging.getLogger("insa.api")
 
 def get_queue(request: Request) -> Queue:
     return request.app.state.queue
+
+
+def get_library(request: Request) -> Library:
+    return request.app.state.library
 
 
 def get_job_id(job_id: Annotated[str, Path()]) -> str:
@@ -28,6 +33,7 @@ def get_job_id(job_id: Annotated[str, Path()]) -> str:
 
 QueueDep = Annotated[Queue, Depends(get_queue)]
 JobId = Annotated[str, Depends(get_job_id)]
+LibraryDep = Annotated[Library, Depends(get_library)]
 
 
 def failure(error: AppError, headers: dict[str, str] | None = None) -> JSONResponse:

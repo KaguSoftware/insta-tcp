@@ -92,7 +92,7 @@ test("web is told before the worker is up, then ready, and stop leaves nothing",
   assert.equal(worker.env.INSA_APP_PORT, String(it.webPort));
   const server = it.told("web").env;
   assert.equal(server.INSA_WORKER_PORT, String(it.workerPort));
-  assert.ok(server.INSA_GATEWAY_PIPE && server.INSA_UPDATE_PIPE);
+  assert.ok(server.INSA_GATEWAY_PIPE && server.INSA_UPDATE_PIPE && server.INSA_CLAUDE_PIPE);
   assert.equal(await it.app.stop(0), 0);
   assert.ok(existsSync(join(folder, `ended-${it.webPort}`)), "the worker was asked through its input");
   assert.ok(!alive(worker.pid) && !alive(it.told("web").pid));

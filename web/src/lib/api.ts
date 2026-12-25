@@ -72,9 +72,10 @@ export const api = {
     request<Update>("/update", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto }) }),
   checkUpdate: () => post<Update>("/update/check"),
   installUpdate: () => post<Update>("/update/install"),
-  list(q: string, offset: number, signal?: AbortSignal) {
+  list(q: string, offset: number, signal?: AbortSignal, used?: boolean) {
     const query = new URLSearchParams({ limit: "50", offset: String(offset) });
     if (q) query.set("q", q);
+    if (used !== undefined) query.set("used", used ? "1" : "0");
     return request<JobList>(`/jobs?${query}`, { signal });
   },
   /** What is directly in a folder, a large page at a time. "none" is what is in no folder. */

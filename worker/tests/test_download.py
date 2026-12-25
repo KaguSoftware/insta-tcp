@@ -1,6 +1,8 @@
 """Offline: yt-dlp, curl and Instagram are faked; ffmpeg runs on generated clips."""
 
 import errno
+import io
+import json
 import socket
 import subprocess
 import urllib.error
@@ -8,6 +10,7 @@ from pathlib import Path
 
 import av
 import pytest
+from PIL import Image
 from yt_dlp.utils import DownloadError
 
 from app import download, ffmpeg
@@ -238,6 +241,8 @@ def test_carousel_keeps_only_videos_with_sound(monkeypatch, clips, tmp_path):
     assert sorted(p.name for p in (tmp_path / "job").iterdir()) == [
         "audio-1.m4a",
         "audio-3.m4a",
+        "entry-1.json",
+        "entry-3.json",
     ]
     assert seen[-1] == 1.0
 
@@ -548,3 +553,273 @@ def test_sound_is_announced_before_the_download(
         on_sound=lambda: heard.append(list(job.glob("audio-*"))),
     )
     assert heard == [[]] * told
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        "youtube.com/watch?list=PL1&v=jNQXAC9IVRw&t=42s",
+        "http://m.youtube.com/watch?v=jNQXAC9IVRw#t=1",
+        "https://music.youtube.com/watch?v=jNQXAC9IVRw&si=abc",
+        "https://youtu.be/jNQXAC9IVRw?si=abc&t=3",
+        "https://WWW.YouTube.com/shorts/jNQXAC9IVRw/",
+        "youtube.com/live/jNQXAC9IVRw?feature=share",
+        "https://www.youtube.com/embed/jNQXAC9IVRw?start=2",
+    ],
+)
+def test_normalise_youtube(raw):
+    url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+    assert download.normalise_url(raw) == url
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "@someone", "channel/UC123", "c/name", "user/name", "playlist?list=PL1",
+     "watch", "watch?list=PL1", "watch?v=short", "watch?v=jNQXAC9IVRwx",
+     "watch?v=jNQXAC9IVRw&v=aaaaaaaaaaa", "results?search_query=x", "feed/trending",
+     "shorts", "shorts/jNQXAC9IVRw/more", "embed/videoseries?list=PL1",
+     "@someone/live"],
+)  # fmt: skip
+def test_unsupported_youtube(path):
+    url = f"https://www.youtube.com/{path}"
+    assert code_of(download.normalise_url, url) == "unsupported_url"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "https://youtube.com.evil.com/watch?v=jNQXAC9IVRw",
+        "https://evilyoutube.com/watch?v=jNQXAC9IVRw",
+        "https://youtube.com@evil.com/watch?v=jNQXAC9IVRw",
+        "https://a@www.youtube.com/watch?v=jNQXAC9IVRw",
+        "https://www.youtube.com:443/watch?v=jNQXAC9IVRw",
+        "https://www.youtu.be.evil.com/jNQXAC9IVRw",
+        "ftp://youtu.be/jNQXAC9IVRw",
+    ],
+)
+def test_invalid_youtube(raw):
+    assert code_of(download.normalise_url, raw) == "invalid_url"
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Sign in to confirm you\u2019re not a bot. Use --cookies", "rate_limited"),
+        ("Video unavailable. This content isn't available, try again later", "rate_limited"),
+        ("Sign in to confirm your age. This video may be inappropriate", "private_or_removed"),
+        ("Private video. Sign in if you've been granted access", "private_or_removed"),
+        ("Video unavailable. This video has been removed by the uploader", "private_or_removed"),
+        ("ERROR: [youtube] aaaaaaaaaaa: This video is unavailable", "private_or_removed"),
+        ("The uploader has not made this video available in your country", "private_or_removed"),
+        ("Join this channel to get access to members-only content", "private_or_removed"),
+        ("This live event will begin in 3 hours.", "unsupported_url"),
+        ("Premieres in 2 days", "unsupported_url"),
+        ("Requested format is not available", "extractor_outdated"),
+    ],
+)  # fmt: skip
+def test_youtube_error_mapping(text, code):
+    error = errors_map.from_text(text, "YouTube")
+    assert error.code == code
+    assert "Instagram" not in error.message + error.hint
+
+
+def test_youtube_pictures_are_allowed_from_one_host():
+    assert thumbnail.allowed("https://i.ytimg.com/vi_webp/a/maxresdefault.webp")
+    for url in (
+        "http://i.ytimg.com/a.jpg",
+        "https://evil.i.ytimg.com/a.jpg",
+        "https://i.ytimg.com.evil.com/a.jpg",
+        "https://i.ytimg.com:443/a.jpg",
+    ):
+        assert not thumbnail.allowed(url)
+
+
+def test_a_webp_cover_is_saved_as_a_jpeg(monkeypatch, tmp_path):
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 36), "red").save(buffer, "WEBP")
+    monkeypatch.setattr(
+        thumbnail.requests, "get", lambda url, **kw: Reply(body=buffer.getvalue())
+    )
+    saved = thumbnail.save("https://i.ytimg.com/vi/a/hq.webp", tmp_path / "t.jpg")
+    assert saved.read_bytes().startswith(b"\xff\xd8\xff")
+    assert names(tmp_path) == ["t.jpg"]
+
+
+def video_post(**extra):
+    return {
+        "id": "jNQXAC9IVRw",
+        "title": "Me at the zoo",
+        "channel": "jawed",
+        "description": "All about\nelephants",
+        "duration": 19,
+        "live_status": "not_live",
+        "clip": "sound",
+        "formats": [{}],
+        "thumbnails": [
+            {"url": "https://i.ytimg.com/vi/a/default.jpg"},
+            {"url": "https://evil.com/best.jpg"},
+            {"url": "https://i.ytimg.com/vi/a/maxresdefault.jpg"},
+        ],
+    } | extra
+
+
+def youtube(monkeypatch, clips, content):
+    """Fake yt-dlp for a YouTube video; returns the options it was given."""
+    given: list[dict] = []
+    fake_ydl(monkeypatch, clips, content)
+    fake = download.YoutubeDL
+
+    class Recorded(fake):
+        def __init__(self, options):
+            given.append(options)
+            super().__init__(options | {"format": "bestaudio/best"})
+
+    monkeypatch.setattr(download, "YoutubeDL", Recorded)
+    return given
+
+
+def test_youtube_video(monkeypatch, clips, tmp_path):
+    monkeypatch.setenv("INSA_NODE", "C:/app/insa-url.exe")
+    given = youtube(monkeypatch, clips, video_post())
+    asked = []
+
+    def save(url, target):
+        asked.append(url.rsplit("/", 1)[1])
+        return target if "default.jpg" == asked[-1] else None
+
+    monkeypatch.setattr(download.thumbnail, "save", save)
+    [item] = download.fetch(
+        "youtu.be/jNQXAC9IVRw", tmp_path / "job", lambda _: None, lambda: False
+    )
+    assert (item.title, item.author, item.caption) == (
+        "Me at the zoo",
+        "jawed",
+        "All about\nelephants",
+    )
+    assert item.source_id == "jNQXAC9IVRw" and item.entry_path is None
+    # Best first, past what is missing, and never from another host.
+    assert asked == ["maxresdefault.jpg", "default.jpg"]
+    [options] = given
+    assert options["format"].startswith("bestaudio[ext=m4a]/")
+    assert options["js_runtimes"] == {"node": {"path": "C:/app/insa-url.exe"}}
+    assert options["remote_components"] == [] and options["noplaylist"] is True
+    assert options["allowed_extractors"] == ["^Instagram$", "^Youtube$"]
+    assert options["ignore_no_formats_error"] is False
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        (video_post(live_status="is_live"), "unsupported_url"),
+        (video_post(live_status="is_upcoming"), "unsupported_url"),
+        (video_post(live_status="post_live"), "unsupported_url"),
+        (video_post(duration=4 * 3600 + 1), "too_long"),
+        ({"_type": "url", "url": "trailer"}, "private_or_removed"),
+        (DownloadError("Sign in to confirm you're not a bot"), "rate_limited"),
+    ],
+)
+def test_youtube_refused_before_downloading(
+    monkeypatch, clips, tmp_path, content, code
+):
+    youtube(monkeypatch, clips, content)
+    monkeypatch.setattr(
+        download, "_process", lambda *a: pytest.fail("it started to download")
+    )
+    with pytest.raises(AppError) as caught:
+        download.fetch("youtu.be/jNQXAC9IVRw", tmp_path, lambda _: None, lambda: False)
+    assert caught.value.code == code and "Instagram" not in caught.value.message
+    with pytest.raises(AppError) as caught:
+        download.fetch_video(
+            "youtu.be/jNQXAC9IVRw", tmp_path, None, None, lambda _: None, lambda: False
+        )
+    assert caught.value.code == code
+
+
+def pictures_of(tmp_path, item_index=None, source_id=None):
+    return download.fetch_video(
+        "instagram.com/p/Abc",
+        tmp_path,
+        item_index,
+        source_id,
+        lambda _: None,
+        lambda: False,
+    )
+
+
+class VideoYDL:
+    """For fetch_video: fails on addresses marked old, records what it was asked."""
+
+    asked: list
+    post: dict
+    options: dict
+
+    def __init__(self, options):
+        type(self).options = options
+        self.params = dict(options)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download, process):
+        self.asked.append("asked")
+        return self.post
+
+    def process_ie_result(self, entry, download, extra_info):
+        self.asked.append(entry["id"])
+        if entry.get("old"):
+            raise DownloadError("HTTP Error 403")
+        target = Path(self.options["outtmpl"]).parent / "video-1.mp4"
+        target.write_bytes(entry["id"].encode())
+        return {"requested_downloads": [{"filepath": str(target)}]}
+
+
+def video_ydl(monkeypatch, content):
+    VideoYDL.asked, VideoYDL.post = [], content
+    monkeypatch.setattr(download, "YoutubeDL", VideoYDL)
+    return VideoYDL
+
+
+CAROUSEL = {
+    "_type": "playlist",
+    "id": "Abc",
+    "entries": [
+        {"id": "pic", "formats": []},
+        {"id": "one", "formats": [{}]},
+        {"id": "two", "formats": [{}]},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("item_index", "source_id", "expected"),
+    [(3, "one", b"one"), (2, None, b"one"), (3, None, b"two")],
+)
+def test_video_of_a_carousel(monkeypatch, tmp_path, item_index, source_id, expected):
+    ydl = video_ydl(monkeypatch, CAROUSEL)
+    assert pictures_of(tmp_path, item_index, source_id).read_bytes() == expected
+    assert ydl.options["format"] == "bv/b" and "res:720" in ydl.options["format_sort"]
+
+
+def test_video_that_left_the_post(monkeypatch, tmp_path):
+    video_ydl(monkeypatch, CAROUSEL)
+    assert code_of(pictures_of, tmp_path, 2, "gone") == "private_or_removed"
+
+
+@pytest.mark.parametrize(
+    ("saved", "asked"),
+    [
+        ({"id": "one", "formats": [{}]}, ["one"]),
+        ({"id": "one", "formats": [{}], "old": True}, ["one", "asked", "one"]),
+        ({"id": "other", "formats": [{}]}, ["asked", "one"]),
+    ],
+)
+def test_saved_addresses_spare_asking_again(monkeypatch, tmp_path, saved, asked):
+    (tmp_path / "entry-1.json").write_text(json.dumps(saved), encoding="utf-8")
+    ydl = video_ydl(monkeypatch, CAROUSEL)
+    assert pictures_of(tmp_path, 2, "one").read_bytes() == b"one"
+    assert ydl.asked == asked
+    assert names(tmp_path) == ["video-1.mp4"]

@@ -8,9 +8,10 @@ import { Button, IconButton, ScrollArea, SearchField, Tooltip } from "@/componen
 import { Sheet } from "@/components/ui/Sheet";
 import { getState, set } from "@/lib/store";
 import { FolderList } from "../folders/FolderList";
+import { useStats } from "../library/stats";
 import { useEscapeClears } from "../library/Library";
 import { CatHead } from "./CatHead";
-import { goNew, goSearch, HISTORY, HOME, NEW, setRail, SIDE_SEARCH } from "./nav";
+import { goNew, goSearch, HIGHLIGHTS, HISTORY, HOME, NEW, setRail, SIDE_SEARCH, UNSORTED } from "./nav";
 import { Restart } from "./Restart";
 import { Settings } from "./Settings";
 import { ariaKeys, keyLabel, useMac } from "./shortcuts";
@@ -20,13 +21,19 @@ const PAGES: { href: string; icon: IconName; label: string }[] = [
   { href: HOME, icon: "home", label: "Dashboard" },
   { href: NEW, icon: "plus", label: "New" },
   { href: HISTORY, icon: "history", label: "History" },
+  { href: HIGHLIGHTS, icon: "highlight", label: "Highlights" },
+  { href: UNSORTED, icon: "unsorted", label: "Unsorted" },
 ];
 
-/** The three pages, as words beside icons or as icons alone. */
+/** The pages, as words beside icons or as icons alone. */
 function Pages({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const mac = useMac();
+  const unsorted = useStats()?.unsorted ?? 0;
+  const foldered = useStore((s) => s.folders.length > 0);
+  // Decided by the folders alone, which arrive with the list below, so the totals never push it down.
+  const pages = PAGES.filter(({ href }) => href !== UNSORTED || foldered);
 
   const open = (e: MouseEvent, href: string) => {
     // A new tab or window is the browser's business.
@@ -41,11 +48,12 @@ function Pages({ compact = false }: { compact?: boolean }) {
   return (
     <nav aria-label="Pages" className={compact ? "" : "px-3"}>
       <ul className="flex flex-col gap-1">
-        {PAGES.map(({ href, icon, label }) => {
+        {pages.map(({ href, icon, label }) => {
+          const count = href === UNSORTED && unsorted ? unsorted : null;
           const link = (
             <Link
               href={href}
-              aria-label={compact ? label : undefined}
+              aria-label={compact ? (count ? `${label}, ${count}` : label) : undefined}
               aria-current={path === href ? "page" : undefined}
               aria-keyshortcuts={href === NEW ? ariaKeys("new", mac ?? false) : undefined}
               onClick={(e) => open(e, href)}
@@ -55,13 +63,15 @@ function Pages({ compact = false }: { compact?: boolean }) {
             >
               <Icon name={icon} />
               {compact ? null : label}
+              {/* Its space is kept for when the number is known. */}
+              {!compact && href === UNSORTED ? <span className="ml-auto min-w-8 text-right text-xs font-normal text-muted tabular-nums">{count}</span> : null}
             </Link>
           );
           const keys = href === NEW && mac !== null ? keyLabel("new", mac) : undefined;
           return (
             <li key={href}>
               {compact || href === NEW ? (
-                <Tooltip content={href === NEW ? "New transcript" : label} shortcut={keys} side="right">
+                <Tooltip content={href === NEW ? "New transcript" : count ? `${label}, ${count}` : label} shortcut={keys} side="right">
                   {link}
                 </Tooltip>
               ) : (
@@ -210,6 +220,8 @@ export function TopBar() {
   const router = useRouter();
   const path = usePathname();
   const open = useStore((s) => s.drawer);
+  // Refused phone management is how a phone is told apart from the computer.
+  const phone = useStore((s) => s.remote === "no");
 
   // Going back or forward leaves the drawer behind, and so does a window wide enough for the sidebar.
   useEffect(() => {
@@ -245,6 +257,12 @@ export function TopBar() {
         </ScrollArea>
         <div className="px-3 py-2">
           <Restart />
+          {phone ? (
+            <Link href="/share" onClick={() => set({ drawer: false })} className="flex h-11 items-center gap-3 rounded-control px-3 font-medium hover:bg-fill">
+              <Icon name="export" />
+              Send from Instagram
+            </Link>
+          ) : null}
         </div>
         <Foot />
       </Sheet>

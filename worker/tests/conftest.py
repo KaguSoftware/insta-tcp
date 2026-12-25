@@ -143,6 +143,17 @@ class FakeEngine:
         on_progress(0.5)
         self.models[name] = "ready"
 
+    def fetch_video(self, url, dest, item_index, source_id, on_progress, cancelled):
+        video = dest / "video-1.mp4"
+        dest.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"video")
+        on_progress(1.0)
+        return video
+
+    def read_screen(self, video, on_segment, on_progress, cancelled):
+        assert video.is_file()
+        return []
+
     def release(self):
         pass
 

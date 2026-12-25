@@ -10,16 +10,18 @@ from .. import ffmpeg
 MAX_BYTES = 5 * 1024 * 1024
 MAX_SLIDE_BYTES = 30 * 1024 * 1024
 CDN_SUFFIXES = (".cdninstagram.com", ".fbcdn.net")
+HOSTS = {"i.ytimg.com"}  # YouTube's pictures, by their whole name
 
 log = logging.getLogger(__name__)
 
 
 def allowed(url: str) -> bool:
     parts = urlsplit(url)
+    host = parts.netloc.lower()
     return (
         parts.scheme == "https"
-        and parts.netloc.lower().endswith(CDN_SUFFIXES)
-        and ("@" not in parts.netloc and ":" not in parts.netloc)
+        and (host in HOSTS or host.endswith(CDN_SUFFIXES))
+        and ("@" not in host and ":" not in host)
     )
 
 
@@ -37,7 +39,7 @@ def fetch(
     max_bytes: int = MAX_BYTES,
     check: Callable[[], None] = lambda: None,
 ) -> Path:
-    """Fetch one of Instagram's pictures and save it as a JPEG.
+    """Fetch one of Instagram's or YouTube's pictures and save it as a JPEG.
 
     Raises Unusable, requests.RequestsError, ffmpeg.FfmpegError or OSError.
     check() is called while the data arrives and may raise to stop it.

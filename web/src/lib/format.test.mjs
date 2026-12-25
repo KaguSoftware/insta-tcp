@@ -1,7 +1,7 @@
 // node --test src/lib/format.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clock, dayGroup, instagramLinks, jobName, plainText, sentenceAt, splitLinks, spoken, toParagraphs, toSentences, totals } from "./format.ts";
+import { clock, dayGroup, jobName, plainText, postLinks, sentenceAt, splitLinks, spoken, toParagraphs, toSentences, totals } from "./format.ts";
 
 const seg = (id, start, end, text, words = []) => ({ id, start, end, text, words });
 
@@ -75,11 +75,22 @@ test("days group into today, yesterday, this week and months", () => {
 });
 
 test("Instagram links are found in any text", () => {
-  assert.deepEqual(instagramLinks("see https://www.instagram.com/reel/Ab-1/?igsh=x, and instagram.com/p/q_2."), [
+  assert.deepEqual(postLinks("see https://www.instagram.com/reel/Ab-1/?igsh=x, and instagram.com/p/q_2."), [
     "https://www.instagram.com/reel/Ab-1/?igsh=x",
     "instagram.com/p/q_2",
   ]);
-  assert.deepEqual(instagramLinks("https://notinstagram.com/reel/a and plain words"), []);
+  assert.deepEqual(postLinks("https://notinstagram.com/reel/a and plain words"), []);
+});
+
+test("YouTube video links are found, and pages without one video are not", () => {
+  const links = [
+    "https://youtu.be/dQw4w9WgXcQ?si=x",
+    "https://www.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=3",
+    "m.youtube.com/shorts/dQw4w9WgXcQ",
+    "https://youtube.com/live/dQw4w9WgXcQ",
+  ];
+  assert.deepEqual(postLinks(`watch ${links.join(" and ")}.`), links);
+  assert.deepEqual(postLinks("https://www.youtube.com/@someone youtube.com/playlist?list=a youtube.com/watch?list=a https://notyoutu.be/dQw4w9WgXcQ"), []);
 });
 
 test("the dashboard's totals line", () => {

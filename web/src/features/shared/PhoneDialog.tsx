@@ -138,6 +138,7 @@ function Panel() {
       <p className="mt-1 text-sm text-muted">
         Open insa-url on your phone over your Wi-Fi or Tailscale. This computer still does the work. Use it on a network you trust.
       </p>
+      <p className="mt-2 text-sm text-muted">To send reels straight from Instagram, open Send from Instagram in the menu on your iPhone.</p>
       {mac === null ? null : (
         <p className="mt-2 text-sm text-muted">
           {mac

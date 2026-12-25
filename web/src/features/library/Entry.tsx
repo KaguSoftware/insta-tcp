@@ -14,7 +14,8 @@ import type { Job } from "@/lib/types";
 import { Bar } from "../shared/Bar";
 import { useStore } from "../shared/useStore";
 import { usePrefetch } from "../transcript/cache";
-import type { Action } from "./actions";
+import { useFail, type Action } from "./actions";
+import { pinItem, usedItem } from "./marks";
 
 export const isRunning = (job: Job) => job.status === "queued" || job.status === "downloading" || job.status === "transcribing";
 
@@ -54,7 +55,36 @@ export function Cover({ job, original = false }: { job: Job; original?: boolean 
   );
 }
 
-export function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
+/** Pinned and used, quietly, with words for a screen reader. */
+function Marked({ job }: { job: Job }) {
+  return (
+    <>
+      {job.pinnedAt ? (
+        <span className="flex shrink-0 items-center">
+          <Icon name="pin" size={13} />
+          <span className="sr-only">Pinned</span>
+        </span>
+      ) : null}
+      {job.usedAt ? (
+        <span className="flex shrink-0 items-center">
+          <Icon name="used" size={13} />
+          <span className="sr-only">Used</span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+export function Details(props: { job: Job; gettingModel: boolean }) {
+  return (
+    <>
+      <Marked job={props.job} />
+      <Facts {...props} />
+    </>
+  );
+}
+
+function Facts({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
   // On the folder's own page its name is already at the top.
   const inside = usePathname().startsWith("/f/");
   const folder = useStore((s) => (job.folderId && !inside ? s.folders.find((f) => f.id === job.folderId) : undefined));
@@ -111,6 +141,9 @@ export type EntryProps = {
   names: boolean;
   /** Search results: replaced outright. */
   searching?: boolean;
+  /** Selecting several: a click picks the entry instead of opening it. */
+  selecting?: boolean;
+  picked?: boolean;
   job: Job;
   current: boolean;
   gettingModel: boolean;
@@ -126,12 +159,14 @@ export const folderItem = (job: Job): MenuItem => ({
 });
 
 /** What can be done with an entry, the same in every view. */
-export function entryMenu(job: Job, act: (action: Action) => () => void): MenuItem[] {
+export function entryMenu(job: Job, act: (action: Action) => () => void, fail: (cause: unknown) => void): MenuItem[] {
   const failed = job.status === "error" || job.status === "cancelled";
   return [
     ...(job.status === "done" ? [{ label: "Copy text", icon: "copy" as const, onSelect: act("copy") }] : []),
     ...(job.url ? [{ label: "Open original", icon: "link" as const, onSelect: act("open") }] : []),
     folderItem(job),
+    pinItem(job, fail),
+    ...(job.status === "done" || job.usedAt ? [usedItem(job, fail)] : []),
     ...(failed ? [{ label: "Retry", icon: "retry" as const, onSelect: act("retry") }] : []),
     ...(isRunning(job) ? [{ label: "Cancel", icon: "stop" as const, onSelect: act("cancel") }] : []),
     "separator",
@@ -139,7 +174,16 @@ export function entryMenu(job: Job, act: (action: Action) => () => void): MenuIt
   ];
 }
 
-export const Entry = memo(function Entry({ ref, job, current, gettingModel, place, names, searching = false, onAction }: EntryProps) {
+/** The mark of a selected entry, in a box that is there either way. */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <span className={`grid size-5 place-items-center rounded-full ${on ? "bg-action text-on-action" : "border-2 border-muted"}`}>
+      {on ? <Icon name="check" size={14} /> : null}
+    </span>
+  );
+}
+
+export const Entry = memo(function Entry({ ref, job, current, gettingModel, place, names, searching = false, selecting = false, picked = false, onAction }: EntryProps) {
   const reduced = useReducedMotion();
   // The current page already has the name on its header.
   const travels = names && !current && !isSending(job);
@@ -150,7 +194,8 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
   const name = jobName(job);
   const running = isRunning(job);
   const act = (action: Action) => () => onAction(job, action, item?.closest<HTMLElement>("[data-list]") ?? null);
-  const menu = entryMenu(job, act);
+  const fail = useFail();
+  const menu = entryMenu(job, act, fail);
   const title = (
     <span dir="auto" className="line-clamp-2 text-left font-read text-base leading-[1.3] font-medium text-text [overflow-wrap:anywhere]">
       {name}
@@ -167,6 +212,7 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
       }}
       layout={still ? false : "position"}
       layoutDependency={place}
+      data-item={isSending(job) ? undefined : job.id}
       variants={rows}
       custom={custom}
       initial={!still && (isSending(job) || returned.has(job.id)) ? "arriving" : false}
@@ -177,7 +223,7 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
       className="[contain-intrinsic-size:auto_5.25rem] [content-visibility:auto]"
     >
       <div
-        className={`here relative flex h-21 items-center gap-3.5 rounded-control py-1 pr-1 pl-2 ${current ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
+        className={`here relative flex h-21 items-center gap-3.5 rounded-control py-1 pr-1 pl-2 ${current || picked ? "bg-fill" : "hover:bg-[color-mix(in_oklab,var(--fill)_55%,transparent)]"}`}
         data-here={current || undefined}
         {...ahead}
       >
@@ -191,7 +237,9 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
             <Link
               href={`/t/${job.id}`}
               data-row={job.id}
-              aria-current={current ? "page" : undefined}
+              aria-current={current && !selecting ? "page" : undefined}
+              role={selecting ? "checkbox" : undefined}
+              aria-checked={selecting ? picked : undefined}
               onClick={() => set({ drawer: false })}
               // The whole row is the link; the more button sits above it.
               className="block outline-none after:absolute after:inset-0 after:rounded-control focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
@@ -207,6 +255,10 @@ export const Entry = memo(function Entry({ ref, job, current, gettingModel, plac
         </div>
         {isSending(job) ? (
           <span className="size-8 shrink-0 pointer-coarse:size-11" />
+        ) : selecting ? (
+          <span aria-hidden className="grid size-8 shrink-0 place-items-center pointer-coarse:size-11">
+            <Tick on={picked} />
+          </span>
         ) : (
           <Menu trigger={<IconButton icon="more" size="sm" label={`More for ${name}`} className="relative z-10" />} items={menu} />
         )}

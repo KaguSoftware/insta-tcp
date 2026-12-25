@@ -26,6 +26,8 @@ def all_done(api, count):
         lambda: (
             len(found := jobs(api)) == count
             and all(j["status"] == "done" for j in found)
+            # A video is in the folder while its text is being read.
+            and all(j["screen"] in ("none", "done") for j in found)
             and sorted(found, key=lambda j: j["itemIndex"] or 0)
         )
     )
@@ -220,6 +222,8 @@ def test_fetching_one_part_of_a_split_post_again(api, engine, tmp_path, part):
     queue.db.update(job["id"], status="error")
     api.client.post(f"/api/jobs/{job['id']}/retry")
     again = api.until(job["id"])
+    if again["hasAudio"]:
+        api.until(job["id"], "screen", "done")
     assert (again["slides"], again["hasAudio"]) == (job["slides"], job["hasAudio"])
     assert sorted(p.name for p in (tmp_path / "media" / job["id"]).iterdir()) == before
     assert len(jobs(api)) == 3

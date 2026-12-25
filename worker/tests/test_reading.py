@@ -182,3 +182,10 @@ def test_the_reader_is_not_imported_until_needed():
     code = "import sys, app.main, app.slides; assert 'rapidocr' not in sys.modules"
     worker = Path(__file__).resolve().parents[1]
     subprocess.run([sys.executable, "-c", code], cwd=worker, check=True, timeout=60)
+
+
+def test_video_text_keeps_the_lines_of_code():
+    code = [line("def add(a, b):", 100, 100), line("return a + b", 100, 145)]
+    [(words, score)] = layout.paragraphs(code)
+    assert words == "def add(a, b):\nreturn a + b" and score == pytest.approx(0.99)
+    assert layout.text(code) == "def add(a, b): return a + b"

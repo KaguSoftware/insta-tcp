@@ -1,6 +1,7 @@
 // The phone gateway (CONTRACT.md, "Phone access"): the only part of the app that
 // listens on the network. It is off until the user turns it on, and it answers
-// nothing but the pairing page until a phone holds a session cookie.
+// nothing but the pairing page until a phone holds a session cookie. The one other
+// thing is /share, for an iPhone's Share menu, with a token that can only add links.
 //
 // The app controls it over a named pipe (a Unix socket elsewhere) whose name and key
 // run.mjs makes up at every start. A web page cannot open a pipe, and nothing on the
@@ -24,6 +25,8 @@ const MAX_SOCKETS = 128;
 const MAX_SOCKETS_PER_PEER = 32;
 const PAIR_FAILURES = 5; // per minute, per peer
 const COOKIE_FAILURES = 30;
+const SHARE_LIMIT = 4096; // bytes of a shared link and what comes with it
+const SHARES = 30; // links a minute, per phone
 // How often the network is looked at again while nothing about the interfaces changed,
 // and how old that look may be before a request is no longer answered on its strength.
 const RECHECK_MS = 10_000;
@@ -82,7 +85,8 @@ export function listAddresses(interfaces = networkInterfaces(), platform = proce
 /**
  * Whether a request target may be passed to the app. Only plain paths: no absolute
  * form, nothing that could be read differently further down, and nothing under /api
- * unless it is written literally and is neither phone management nor updating.
+ * unless it is written literally and is not phone management, updating, Claude access
+ * or sharing, which the gateway answers itself.
  */
 export function allowedTarget(target) {
   if (!target.startsWith("/") || target.length > 4096) return false;
@@ -98,13 +102,54 @@ export function allowedTarget(target) {
   if (path.split("/").some((part) => part === "." || part === "..")) return false;
   const lower = path.toLowerCase();
   if (lower === "/api" || lower.startsWith("/api/")) {
-    return path === raw && /^\/api(\/[A-Za-z0-9_-]+)+$/.test(raw) && !/^\/api\/(remote|update)(\/|$)/i.test(raw);
+    return path === raw && /^\/api(\/[A-Za-z0-9_-]+)+$/.test(raw) && !/^\/api\/(remote|update|claude|phone)(\/|$)/i.test(raw);
   }
   // Next's own tooling (the dev server has routes that open files) and its image
   // fetcher, which requests local URLs by itself, are not for phones.
   if (lower.startsWith("/__")) return false;
   if (lower.startsWith("/_next") && !lower.startsWith("/_next/static/")) return false;
   return true;
+}
+
+// ---------------------------------------------------------------- shared links
+
+const LINK_HOSTS = new Set(
+  ["instagram.com", "youtube.com", "youtube-nocookie.com", "youtu.be"].flatMap((host) => [host, `www.${host}`, `m.${host}`]).concat("music.youtube.com"),
+);
+
+/** Every piece of text a shortcut may have sent: plain, JSON or a form. */
+function texts(type, body) {
+  if (/json/i.test(type)) {
+    try {
+      const found = [];
+      const walk = (value, depth) => {
+        if (typeof value === "string") found.push(value);
+        else if (value && typeof value === "object" && depth < 5) Object.values(value).forEach((v) => walk(v, depth + 1));
+      };
+      walk(JSON.parse(body), 0);
+      return found;
+    } catch {}
+  }
+  if (/x-www-form-urlencoded/i.test(type)) return [...new URLSearchParams(body).values(), body];
+  return [body];
+}
+
+/** The first Instagram or YouTube link in what was shared, or null. */
+export function sharedLink(type, body) {
+  for (const text of texts(type, body)) {
+    for (const [found] of text.matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
+      const link = found.replace(/[.,;:!?)\]}]+$/, "");
+      try {
+        if (LINK_HOSTS.has(new URL(link).hostname)) return link;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/** An answer a shortcut can show as it stands. */
+function say(res, status, sentence) {
+  answer(res, status, { "Content-Type": "text/plain; charset=utf-8" }, sentence);
 }
 
 // ---------------------------------------------------------------- pairing page
@@ -310,6 +355,9 @@ export function createGateway({
     if (hosts.length !== 1 || req.headers.host !== here) return forbidden(res);
     if (!req.url.startsWith("/")) return forbidden(res, 400);
 
+    // Before the checks below: a shortcut has no cookie, Origin or X-Insa, only its token.
+    if (req.method === "POST" && req.url.split("?", 1)[0] === "/share") return share(req, res, peer);
+
     const read = req.method === "GET" || req.method === "HEAD";
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${here}`) return forbidden(res);
@@ -333,6 +381,10 @@ export function createGateway({
       }
       if (read && /text\/html/.test(req.headers.accept ?? "")) return page(res, 401);
       return forbidden(res, 401);
+    }
+    if (path === "/api/phone/share") {
+      seen(device, req.socket);
+      return shareSetting(req, res, device, `http://${here}/share`);
     }
     if (!allowedTarget(req.url)) return forbidden(res);
     seen(device, req.socket);
@@ -367,6 +419,7 @@ export function createGateway({
       }
       code = null;
       const token = randomBytes(32).toString("base64url");
+      // The same phone pairing again keeps its shortcut working.
       const old = session(cookieToken(req));
       if (old) forget(old.id);
       const time = new Date(now()).toISOString();
@@ -376,6 +429,7 @@ export function createGateway({
         tokenHash: hash(token),
         pairedAt: time,
         lastSeenAt: time,
+        ...(old?.shareHash && { shareHash: old.shareHash }),
       });
       while (state.devices.length > MAX_DEVICES) forget(state.devices[0].id);
       if (!save()) {
@@ -387,6 +441,92 @@ export function createGateway({
         "Set-Cookie": `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`,
       });
     });
+  }
+
+  /** The asking phone's own token for its Share menu. */
+  function shareSetting(req, res, device, url) {
+    const json = (body) => answer(res, 200, { "Content-Type": "application/json" }, JSON.stringify(body));
+    if (req.method === "GET") return json({ enabled: Boolean(device.shareHash), url });
+    if (req.method !== "POST" && req.method !== "DELETE") return forbidden(res, 405);
+    const before = device.shareHash;
+    const token = req.method === "POST" ? randomBytes(32).toString("base64url") : null;
+    if (token) device.shareHash = hash(token);
+    else delete device.shareHash;
+    // A new token that would be forgotten at the next start is not handed out. A
+    // removal stands either way, and the timer writes it.
+    if (!save() && token) {
+      device.shareHash = before;
+      return refuse(res, 500, "internal", "The token could not be saved.", "Try again in a moment.");
+    }
+    return json(token ? { url, token } : { enabled: false, url });
+  }
+
+  /** A link from an iPhone's Share menu. Its token opens this and nothing else. */
+  function share(req, res, peer) {
+    const token = /^Bearer ([A-Za-z0-9_-]{1,100})$/.exec(req.headers.authorization ?? "")?.[1];
+    const digest = token && hash(token);
+    const device = digest && state.devices.find((d) => typeof d.shareHash === "string" && same(d.shareHash, digest));
+    if (!device) {
+      if (limited("share", peer, COOKIE_FAILURES)) return say(res, 429, "Too many tries. Wait a minute.");
+      failed("share", peer);
+      return say(res, 401, "This shortcut's token no longer works. Open Send from Instagram on your phone and make a new one.");
+    }
+    if (limited("adding", device.id, SHARES)) return say(res, 429, "That was a lot of links at once. Wait a minute.");
+    failed("adding", device.id); // counts every use, not only failures
+    const tooBig = () => say(res, 413, "That was too much to read. Share only the link.");
+    if (Number(req.headers["content-length"]) > SHARE_LIMIT) return tooBig();
+    if (req.headers.expect) res.writeContinue();
+    const deadline = setTimeout(() => req.socket.destroy(), 5000);
+    res.on("close", () => clearTimeout(deadline));
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size <= SHARE_LIMIT) return chunks.push(chunk);
+      chunks.length = 0;
+      if (!res.headersSent) tooBig();
+    });
+    req.on("end", () => {
+      clearTimeout(deadline);
+      if (res.headersSent) return;
+      // Removed, or switched off, while the body was on its way.
+      if (!state.devices.includes(device) || device.shareHash !== digest) return say(res, 401, "This phone is no longer paired.");
+      const link = sharedLink(req.headers["content-type"] ?? "", Buffer.concat(chunks).toString());
+      if (!link) return say(res, 400, "No Instagram or YouTube link was found in what was shared.");
+      seen(device, req.socket);
+      add(link, res);
+    });
+  }
+
+  /** The same request the page makes to add a link. */
+  function add(link, res) {
+    const body = JSON.stringify({ urls: [link] });
+    const local = `127.0.0.1:${upstreamPort}`;
+    const headers = { host: local, "content-type": "application/json", "content-length": Buffer.byteLength(body), "x-insa": "1", "x-insa-via": "phone" };
+    if (appKey) headers["x-insa-key"] = appKey;
+    const silent = () => {
+      if (!res.headersSent) say(res, 503, "insa-url on your computer did not answer. Check that it is still open.");
+    };
+    const upstream = httpRequest({ host: "127.0.0.1", port: upstreamPort, method: "POST", path: "/api/jobs", headers, agent: false, timeout: 20_000 });
+    upstream.on("response", (incoming) => {
+      const chunks = [];
+      incoming.on("data", (chunk) => chunks.push(chunk));
+      incoming.on("error", silent);
+      incoming.on("end", () => {
+        try {
+          const result = JSON.parse(Buffer.concat(chunks).toString());
+          if (result.created?.length) return say(res, 201, "Added to insa-url. Your computer is transcribing it.");
+          if (result.existing?.length) return say(res, 200, "That one is already in your library.");
+          const why = result.rejected?.[0]?.error ?? result.error;
+          if (why?.message) return say(res, result.rejected?.length ? 400 : 502, `${why.message} ${why.hint ?? ""}`.trim());
+        } catch {}
+        silent();
+      });
+    });
+    upstream.on("timeout", () => upstream.destroy());
+    upstream.on("error", silent);
+    res.on("close", () => upstream.destroy());
+    upstream.end(body);
   }
 
   function forward(req, res, read) {
@@ -609,6 +749,8 @@ export function createGateway({
           (address === undefined || addresses().some((a) => a.address === address));
         if (!valid) return problem(400, "bad_request", "The request was not valid.", "Reload the page.");
         state.enabled = enabled;
+        // Switching phone access off takes the Share menu tokens with it.
+        if (!enabled) state.devices.forEach((device) => delete device.shareHash);
         if (address !== undefined && address !== state.address) {
           state.address = address;
           code = null;

@@ -82,10 +82,7 @@ class Folders:
 
     def put(self, job_id: str, folder_id: str | None) -> None:
         # Not an update of the job: what it holds is the same, so nothing read is out of date.
-        with self.db.tx() as conn:
-            conn.execute(
-                "UPDATE jobs SET folder_id = ? WHERE id = ?", [folder_id, job_id]
-            )
+        self.db.mark(job_id, folder_id=folder_id)
 
     def _publish(self, moved: dict | None = None) -> None:
         folders = [folder.model_dump(by_alias=True) for folder in self.all()]

@@ -21,6 +21,8 @@ interface Target {
   /** What to call it when it cannot be reached, and what to tell a phone that tries. */
   what: string;
   fromPhone: string;
+  /** How long it may take to answer. */
+  timeout?: number;
 }
 
 /** Relays one management request, after the same checks as every other one. */
@@ -58,7 +60,7 @@ export async function relayTo(request: Request, path: string, target: Target): P
         path,
         headers: { "x-insa-key": key, "content-length": Buffer.byteLength(body) },
         agent: false,
-        timeout: 10_000,
+        timeout: target.timeout ?? 10_000,
       },
       (answer) => {
         const chunks: Buffer[] = [];

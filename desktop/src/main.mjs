@@ -1,7 +1,7 @@
 // The desktop app: one window on the page that scripts/run.mjs serves (CONTRACT.md,
 // "Desktop app"). Note that app.whenReady() must not be awaited at the top level here:
 // Electron waits for this module first, and would wait for ever.
-import { Notification, app, ipcMain } from "electron";
+import { Notification, app, clipboard, ipcMain } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { createBackend } from "./backend.mjs";
 import { copyFiles } from "./clipboard.mjs";
+import { watchCopies } from "./copied.mjs";
 import { slideFiles } from "./slides.mjs";
 import { watchEvents } from "./events.mjs";
 import { prepareEnvironment } from "./firstrun.mjs";
@@ -71,6 +72,7 @@ function boot() {
   let closeEvents = null;
   let purge = null;
   let tracker = createTracker();
+  let copies = null; // the watch on the clipboard
   let quitting = false;
   let stopped = false;
   let shown = false;
@@ -94,6 +96,7 @@ function boot() {
     quitting = true;
     log("Quitting.");
     view?.win.hide();
+    copies?.stop();
     setup?.kill();
     closeEvents?.();
     Promise.resolve(backend?.stop()).finally(() => {
@@ -275,7 +278,11 @@ function boot() {
   const fromApp = (event) => from(event, (url) => isApp(url, running.port));
   const fromStart = (event) => from(event, (url) => url.startsWith("file:"));
 
-  const current = () => ({ closeToTray: settings.get("closeToTray"), openAtLogin: opensAtLogin(settings.get("openAtLogin")) });
+  const current = () => ({
+    closeToTray: settings.get("closeToTray"),
+    openAtLogin: opensAtLogin(settings.get("openAtLogin")),
+    offerLinks: settings.get("offerLinks"),
+  });
 
   ipcMain.handle("insa:settings", (event) => (fromApp(event) ? current() : null));
   ipcMain.handle("insa:set-settings", (event, next) => {
@@ -284,6 +291,10 @@ function boot() {
     if (typeof next?.openAtLogin === "boolean") {
       settings.set({ openAtLogin: next.openAtLogin });
       setOpenAtLogin(next.openAtLogin);
+    }
+    if (typeof next?.offerLinks === "boolean") {
+      settings.set({ offerLinks: next.offerLinks });
+      copies?.tick(true);
     }
     return current();
   });
@@ -320,6 +331,7 @@ function boot() {
     view.win.on("session-end", () => {
       quitting = true;
       stopped = true;
+      copies?.stop();
       backend?.stop();
       rmSync(pidFile, { force: true });
     });
@@ -339,6 +351,18 @@ function boot() {
       quit: () => app.quit(),
     });
     markShortcut(places.home, log);
+    copies = watchCopies({
+      read: () => clipboard.readText(),
+      enabled: () => settings.get("offerLinks") && !quitting,
+      focused: () => view.win.isFocused(),
+      offer: ({ url, from }) =>
+        notify(`${from} link copied`, "Click to transcribe it.", () => {
+          view.show();
+          view.open(`/new?link=${encodeURIComponent(url)}`);
+        }),
+    });
+    view.win.on("blur", () => copies.seen());
+    copies.start();
     await begin();
   });
 }

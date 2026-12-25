@@ -18,7 +18,8 @@ def test_snapshot_then_updates(client, engine):
         first = parse(await anext(events))
         job_id = await asyncio.to_thread(Api(client).add)
         seen = []
-        while not seen or seen[-1][1].get("status") != "done":
+        # The text on screen is read after the transcript, and says so in events too.
+        while not seen or seen[-1][1].get("screen") != "done":
             seen.append(parse(await asyncio.wait_for(anext(events), 5)))
         await asyncio.to_thread(client.delete, f"/api/jobs/{job_id}")
         seen.append(parse(await asyncio.wait_for(anext(events), 5)))

@@ -59,6 +59,7 @@ for (const [name, after] of [
   ["deleted here", state([job("a")], ["a"])],
   ["removed", state([])],
   ["changed", state([job("a", { updatedAt: "2" })])],
+  ["read for on-screen text", state([job("a", { screen: "queued" })])],
 ]) {
   test(`dropped when the job is ${name}`, async () => {
     const c = cache();

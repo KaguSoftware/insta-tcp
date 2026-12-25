@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from app import covers
 from app.api.common import JobId, QueueDep, bad_request, failure
 from app.errors import AppError
+from app.export import clean_name
 from app.queue import Queue, slide_name
 from app.schemas import Lang
 
@@ -200,13 +201,7 @@ def slides_zip(queue: Queue, job_id: str, text: str) -> bytes:
 
 
 def disposition(title: str | None, suffix: str) -> str:
-    # Normalise before filtering: NFKD turns fullwidth quotes and semicolons into the
-    # ASCII ones that would end the parameter.
-    name = unicodedata.normalize("NFKC", title or "")
-    # Control and format characters include the bidi overrides that disguise extensions.
-    name = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in name)
-    name = re.sub(r'[<>:"/\\|?*]+', " ", name)
-    name = " ".join(name.split())[:80].strip(" .") or "transcript"
+    name = clean_name(title)
     plain = unicodedata.normalize("NFKD", name.replace("ı", "i"))
     plain = re.sub(r"[^A-Za-z0-9 ._()-]", "", plain)
     plain = " ".join(plain.split()).strip(" .") or "transcript"

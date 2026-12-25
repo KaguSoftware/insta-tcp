@@ -159,6 +159,7 @@ def counts(database):
 def test_stats_of_an_empty_library(empty):
     assert counts(empty) == {
         "transcripts": 0, "seconds": 0, "lastWeek": 0, "running": 0,
+        "unsorted": 0, "folders": {},
     }  # fmt: skip
 
 
@@ -179,6 +180,7 @@ def test_stats_over_a_mixed_library(empty):
     add(empty, "done", duration=100.0, translation="running", deleted_at=1.0)
     assert counts(empty) == {
         "transcripts": 6, "seconds": 25.5, "lastWeek": 6, "running": 5,
+        "unsorted": 11, "folders": {},
     }  # fmt: skip
 
 

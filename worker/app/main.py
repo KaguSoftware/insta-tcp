@@ -9,10 +9,11 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from app import paths
-from app.api import folders, jobs, media, system, upload
+from app.api import folders, jobs, library, media, system, upload
 from app.api.common import install_error_handlers
 from app.db import Database
 from app.events import Hub
+from app.library import Library
 from app.queue import Engine, Queue
 from app.security import Security
 
@@ -94,6 +95,7 @@ def create_app(
         app.state.queue = Queue(
             db, app.state.hub, engine or Engine(), data / "media", purge_after
         )
+        app.state.library = Library(app.state.queue)
         app.state.queue.start(run_queue)
         if engine is None:
             # Not at once: importing it would slow down the first page.
@@ -122,7 +124,7 @@ def create_app(
     app.state.max_upload = upload.MAX_BYTES
     app.add_middleware(Security, port=port)
     install_error_handlers(app)
-    for module in (system, upload, folders, jobs, media):
+    for module in (system, upload, folders, jobs, media, library):
         app.include_router(module.router)
     return app
 

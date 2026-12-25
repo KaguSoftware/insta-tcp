@@ -4,6 +4,9 @@ import { Fragment, memo, useLayoutEffect, useState, type KeyboardEvent, type Mou
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { spring } from "@/components/ui";
 import { clock, type Paragraph, type Sentence } from "@/lib/format";
+import { markSignature, type Marks } from "@/lib/highlights";
+import type { TranscriptLang } from "@/lib/types";
+import { Marked } from "./Marked";
 
 interface Shared {
   active: string | null;
@@ -11,6 +14,8 @@ interface Shared {
   playable: boolean;
   /** The words that just arrived: this sentence, from this character on. */
   fresh: Fresh | null;
+  /** What the reader highlighted. */
+  marks: Marks;
 }
 
 interface Fresh {
@@ -18,11 +23,12 @@ interface Fresh {
   from: number;
 }
 
-function Line({ sentence, active, tab, playable, fresh }: { sentence: Sentence } & Shared) {
+function Line({ sentence, active, tab, playable, fresh, marks }: { sentence: Sentence } & Shared) {
   return (
     <span
       data-s={sentence.key}
       data-t={sentence.start}
+      data-run={sentence.key}
       role={playable ? "button" : undefined}
       tabIndex={playable ? (tab === sentence.key ? 0 : -1) : undefined}
       aria-current={active === sentence.key || undefined}
@@ -38,7 +44,7 @@ function Line({ sentence, active, tab, playable, fresh }: { sentence: Sentence }
           </span>
         </>
       ) : (
-        sentence.text
+        <Marked text={sentence.text} pieces={marks.pieces.get(sentence.key)} />
       )}
     </span>
   );
@@ -109,13 +115,20 @@ function Mark({ root, active, view }: { root: HTMLElement | null; active: string
 }
 
 const Block = memo(
-  function Block({ paragraph, far, ...shared }: { paragraph: Paragraph; far: boolean } & Shared) {
+  function Block({ paragraph, far, ...shared }: { paragraph: Paragraph; far: boolean; sig: string } & Shared) {
     const size = far ? Math.ceil(paragraph.sentences.reduce((n, s) => n + s.text.length, 0) / 60) * 1.62 : 0;
     return (
       <p dir="inherit" className="mb-[1em]" style={far ? { contentVisibility: "auto", containIntrinsicSize: `auto ${size}em` } : undefined}>
         {paragraph.sentences.map((sentence) => (
           <Fragment key={sentence.key}>
-            <Line sentence={sentence} {...shared} />{" "}
+            <Line sentence={sentence} {...shared} />
+            {shared.marks.bridges.has(sentence.key) ? (
+              <mark data-h={shared.marks.bridges.get(sentence.key)!.join(" ")} className="hl">
+                {" "}
+              </mark>
+            ) : (
+              " "
+            )}
           </Fragment>
         ))}
       </p>
@@ -125,6 +138,7 @@ const Block = memo(
     const last = a.paragraph.sentences.length - 1;
     return (
       a.far === b.far &&
+      a.sig === b.sig &&
       a.playable === b.playable &&
       a.paragraph.sentences.length === b.paragraph.sentences.length &&
       a.paragraph.sentences[last].text === b.paragraph.sentences[last].text &&
@@ -145,6 +159,9 @@ export function Words({
   dir,
   onPlay,
   running,
+  kind,
+  marks,
+  long,
 }: {
   paragraphs: Paragraph[];
   times: boolean;
@@ -154,13 +171,18 @@ export function Words({
   dir: "rtl" | "auto";
   onPlay: (start: number) => void;
   running: boolean;
+  /** Which of the two texts this is, for highlights. */
+  kind: TranscriptLang;
+  marks: Marks;
+  /** Times past an hour need a wider column. */
+  long: boolean;
 }) {
   // One tab stop for the whole text; arrows walk the sentences.
   const [focused, setFocused] = useState<string | null>(null);
   const first = paragraphs[0]?.sentences[0]?.key ?? null;
   const tab = focused ?? active ?? first;
   const fresh = useFresh(paragraphs, running);
-  const shared = { active, tab, playable, fresh };
+  const shared = { active, tab, playable, fresh, marks };
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
 
   const start = (target: EventTarget) => {
@@ -194,6 +216,7 @@ export function Words({
       ref={setRoot}
       lang={lang}
       dir={dir}
+      data-hl={kind}
       onClick={onClick}
       onKeyDown={onKeyDown}
       onFocus={(e) => setFocused((e.target as HTMLElement).dataset.s ?? null)}
@@ -208,10 +231,10 @@ export function Words({
               <li
                 key={sentence.key}
                 dir={dir}
-                className="mb-[0.6em] grid grid-cols-[3.4rem_minmax(0,1fr)] items-baseline gap-3"
+                className={`mb-[0.6em] grid items-baseline gap-3 ${long ? "grid-cols-[4.6rem_minmax(0,1fr)]" : "grid-cols-[3.4rem_minmax(0,1fr)]"}`}
                 style={far ? { contentVisibility: "auto", containIntrinsicSize: "auto 3.2em" } : undefined}
               >
-                <span dir="ltr" className="font-body text-sm text-muted tabular-nums">
+                <span dir="ltr" className="font-body text-sm text-muted tabular-nums select-none">
                   {clock(sentence.start)}
                 </span>
                 <span>
@@ -222,7 +245,9 @@ export function Words({
           )}
         </ol>
       ) : (
-        paragraphs.map((paragraph) => <Block key={paragraph.key} paragraph={paragraph} far={far} {...shared} />)
+        paragraphs.map((paragraph) => (
+          <Block key={paragraph.key} paragraph={paragraph} far={far} sig={markSignature(marks, paragraph.sentences.map((s) => s.key))} {...shared} />
+        ))
       )}
     </div>
   );

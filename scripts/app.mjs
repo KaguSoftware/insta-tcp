@@ -78,6 +78,7 @@ export function appParts(root, env, { webPort, workerPort }) {
     worker: { command: env.INSA_PYTHON || venvPython(worker), args: uvicorn, cwd: worker },
     web: { command: process.execPath, args: [next, "start", "-H", "127.0.0.1", "-p", String(webPort)], cwd: web },
     phone: { command: process.execPath, args: [join(root, "scripts", "gateway.mjs")], cwd: root },
+    claude: { command: process.execPath, args: [join(root, "scripts", "claude.mjs")], cwd: root },
   };
 }
 
@@ -132,6 +133,7 @@ export function startApp({
       // Windows is the only polite way there is.
       children.worker?.stdin?.end();
       children.phone?.stdin?.end();
+      children.claude?.stdin?.end();
       if (children.worker) await exited(children.worker, graceMs);
       all.forEach((child) => child.pid && endTree(child.pid));
       await Promise.all(all.map((child) => exited(child, ownGroup() ? 1500 : 0)));
@@ -164,7 +166,10 @@ export function startApp({
     }
     const lost = async (why) => {
       if (stopping) return;
-      if (optional) return log(`The ${name} part stopped (${why}). Phone access is off until a restart.`);
+      if (optional) {
+        const what = name === "claude" ? "Claude access" : "Phone access";
+        return log(`The ${name} part stopped (${why}). ${what} is off until a restart.`);
+      }
       log(`The ${name} part stopped (${why}).`);
       const port = name === "web" ? webPort : workerPort;
       // Someone else took the port between choosing and starting: other ports will do.
@@ -203,10 +208,11 @@ export function startApp({
       reaper.unref();
     }
 
-    // Phone access and updates are asked for over pipes that only this process, the
-    // gateway and the web server know the name and key of.
+    // Phone access, Claude access and updates are asked for over pipes that only this
+    // process, their own parts and the web server know the name and key of.
     const secret = () => randomBytes(24).toString("hex");
     const channel = { INSA_GATEWAY_PIPE: socketPath(`insa-${secret().slice(0, 24)}`), INSA_GATEWAY_KEY: secret() };
+    const claudeChannel = { INSA_CLAUDE_PIPE: socketPath(`insa-${secret().slice(0, 24)}`), INSA_CLAUDE_KEY: secret() };
     const updateChannel = { INSA_UPDATE_PIPE: socketPath(`insa-${secret().slice(0, 24)}`), INSA_UPDATE_KEY: secret() };
     const updater = createUpdates({
       root,
@@ -233,9 +239,12 @@ export function startApp({
 
     const ports = { INSA_APP_PORT: String(webPort), INSA_WORKER_PORT: String(workerPort) };
     start("worker", parts.worker, { ...ports, INSA_PORT: String(workerPort), INSA_LIFELINE: "1" }, { input: true });
-    start("web", parts.web, { ...ports, ...channel, ...updateChannel });
+    start("web", parts.web, { ...ports, ...channel, ...claudeChannel, ...updateChannel });
     if (parts.phone) {
       start("phone", parts.phone, { ...channel, INSA_UPSTREAM_PORT: String(webPort) }, { optional: true, input: true });
+    }
+    if (parts.claude) {
+      start("claude", parts.claude, { ...ports, ...claudeChannel }, { optional: true, input: true });
     }
 
     const deadline = Date.now() + startTimeoutMs;

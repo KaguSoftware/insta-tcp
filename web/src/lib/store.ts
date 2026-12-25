@@ -10,6 +10,8 @@ export interface Model {
 export type FolderPanel =
   | { mode: "put"; jobs: Job[]; onDone?: () => void }
   | { mode: "new"; parentId: string | null }
+  /** Choosing where the next links and files go. */
+  | { mode: "target" }
   | { mode: "rename" | "move" | "delete"; folder: Folder };
 
 export interface State {
@@ -32,6 +34,8 @@ export interface State {
   draft: string;
   /** The line under the field. */
   notice: string | null;
+  /** The folder new links and files go into. Null for none. */
+  target: string | null;
   /** Files on their way to the worker. */
   adding: number;
   /** Search text, shared by the sidebar and the History page. */
@@ -62,6 +66,7 @@ export const initial: State = {
   draft: "",
   notice: null,
   adding: 0,
+  target: null,
   query: "",
   drawer: false,
   panel: null,
@@ -209,11 +214,13 @@ export function upsert(...jobs: Job[]) {
   set((s) => jobs.reduce(withJob, s));
 }
 
-export function hide(id: string, hidden: boolean) {
+export function hide(ids: string | readonly string[], hidden: boolean) {
   set((s) => {
     const next = new Set(s.hidden);
-    if (hidden) next.add(id);
-    else next.delete(id);
+    for (const id of typeof ids === "string" ? [ids] : ids) {
+      if (hidden) next.add(id);
+      else next.delete(id);
+    }
     return { ...s, hidden: next };
   });
 }
@@ -221,6 +228,16 @@ export function hide(id: string, hidden: boolean) {
 /** Newest first, carousel items in order. */
 export function newestFirst(a: Job, b: Job): number {
   return b.createdAt.localeCompare(a.createdAt) || (a.itemIndex ?? 0) - (b.itemIndex ?? 0);
+}
+
+/**
+ * A list asked of the server, kept current: what the page knows now wins over the fetched copy.
+ * `live` must already be without hidden jobs.
+ */
+export function merged(live: readonly Job[], found: readonly Job[] | null, hidden: ReadonlySet<string>, keep: (job: Job) => boolean): Job[] {
+  const known = new Set(live.map((job) => job.id));
+  const older = (found ?? []).filter((job) => !known.has(job.id) && !hidden.has(job.id));
+  return [...live, ...older].filter(keep).sort(newestFirst);
 }
 
 /** How long a first connection may take before it counts as trouble: the worker may still be starting. */

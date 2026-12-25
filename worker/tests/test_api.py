@@ -14,11 +14,13 @@ def test_health(client):
 
 
 def test_stats(client, api):
-    empty = {"transcripts": 0, "seconds": 0, "lastWeek": 0, "running": 0}
+    empty = {"transcripts": 0, "seconds": 0, "lastWeek": 0, "running": 0,
+             "unsorted": 0, "folders": {}}  # fmt: skip
     assert client.get("/api/stats").json() == empty
     api.until(api.add())
     assert client.get("/api/stats").json() == {
         "transcripts": 1, "seconds": 3.0, "lastWeek": 1, "running": 0,
+        "unsorted": 1, "folders": {},
     }  # fmt: skip
 
 

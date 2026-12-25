@@ -7,11 +7,12 @@ import { api, toApiError } from "@/lib/api";
 import { plainText, toParagraphs, toSentences } from "@/lib/format";
 import { slidesText } from "@/lib/slides";
 import { getState, hide, set, upsert } from "@/lib/store";
-import type { Job } from "@/lib/types";
+import type { Job, Selection } from "@/lib/types";
 import { transcripts } from "../transcript/cache";
 import { copyText } from "../transcript/clipboard";
 import { HISTORY } from "../shared/nav";
 import { returned } from "./Entry";
+import { refreshStats } from "./stats";
 
 export type Action = "copy" | "open" | "cancel" | "retry" | "delete";
 
@@ -25,6 +26,131 @@ async function text(job: Job): Promise<string> {
   const { original } = await transcripts.load(job);
   if (slides) return slidesText(original);
   return plainText(toParagraphs(toSentences(original)), false);
+}
+
+/** Says what went wrong. */
+export function useFail() {
+  const { toast } = useToast();
+  return useCallback(
+    (cause: unknown) => {
+      const { message, hint } = toApiError(cause);
+      toast({ title: message, description: hint, tone: "danger" });
+    },
+    [toast],
+  );
+}
+
+const counted = (n: number) => `${n} transcript${n === 1 ? "" : "s"}`;
+
+/** Copy and Export for many at once: a selection, or a whole folder. */
+export function useManyActions() {
+  const { toast } = useToast();
+  const fail = useFail();
+
+  /** `total` is how many were asked for, to say what was left out. */
+  const copy = useCallback(
+    async (selection: Selection, total: number | null, also = "") => {
+      const asked = api.text(selection);
+      const words = asked.then(({ text, count }) => {
+        // Nothing to copy must not empty the clipboard.
+        if (!count) throw new Error("Nothing to copy.");
+        return text;
+      });
+      words.catch(() => {});
+      const done = (count: number) => {
+        const left = total === null ? 0 : total - count;
+        toast({
+          title: `Copied ${counted(count)}${also}.`,
+          description: left > 0 ? (left === 1 ? "1 unfinished one was left out." : `${left} unfinished ones were left out.`) : undefined,
+        });
+      };
+      try {
+        await copyText(words);
+        done((await asked).count);
+      } catch {
+        const result = await asked.catch((cause) => void fail(cause));
+        if (!result) return;
+        if (!result.count) {
+          toast({ title: "There is nothing finished to copy." });
+          return;
+        }
+        // A plain-HTTP page may have run out of the click's permission: a new click has the words ready.
+        toast({
+          title: "Not copied yet.",
+          action: {
+            label: "Copy now",
+            onClick: () =>
+              void copyText(result.text).then(
+                () => done(result.count),
+                () => toast({ title: "Could not copy.", description: "Export the transcripts instead.", tone: "danger" }),
+              ),
+          },
+        });
+      }
+    },
+    [toast, fail],
+  );
+
+  const save = useCallback(
+    async (selection: Selection) => {
+      try {
+        const a = document.createElement("a");
+        a.href = (await api.bundle(selection)).path;
+        a.download = "";
+        a.click();
+      } catch (cause) {
+        fail(cause);
+      }
+    },
+    [fail],
+  );
+
+  return { copy, save };
+}
+
+/** Delete for a selection: the rows go at once, and one Undo brings them all back. */
+export function useDeleteMany() {
+  const { toast } = useToast();
+  const fail = useFail();
+  return useCallback(
+    (ids: string[]) => {
+      hide(ids, true);
+      const removed = api.batch(ids, { action: "delete" }).then(
+        () => {
+          refreshStats();
+          return true;
+        },
+        (cause) => {
+          hide(ids, false);
+          fail(cause);
+          return false;
+        },
+      );
+      toast({
+        title: `Deleted ${counted(ids.length)}`,
+        action: {
+          label: "Undo",
+          undo: true,
+          onClick: async () => {
+            if (!(await removed)) return;
+            try {
+              const { jobs } = await api.batch(ids, { action: "restore" });
+              // The stream may already have announced the removal.
+              for (const job of jobs) {
+                if (!getState().jobs[job.id]) put(job);
+                returned.add(job.id);
+              }
+              hide(ids, false);
+              refreshStats();
+            } catch (cause) {
+              fail(cause);
+            }
+          },
+        },
+      });
+    },
+    [toast, fail],
+  );
 }
 
 /** What the more menu does. `from` is the list the entry sits in, for focus and "the next one". */

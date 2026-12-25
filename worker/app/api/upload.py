@@ -70,6 +70,8 @@ class Receiver:
         self.max_bytes = max_bytes
         self.uploads: list[Upload] = []
         self.complete = False
+        self.folder_id = b""
+        self._in_folder = False
         self._file: BinaryIO | None = None
         self._field = b""
         self._value = b""
@@ -88,6 +90,7 @@ class Receiver:
         }
 
     def close(self) -> None:
+        self._in_folder = False
         if self._file:
             self._file.close()
             self._file = None
@@ -109,6 +112,7 @@ class Receiver:
     def _headers_finished(self) -> None:
         _, options = parse_options_header(self._disposition)
         name = options.get(b"filename", b"").decode("utf-8", "replace")
+        self._in_folder = options.get(b"name") == b"folder" and not name
         if options.get(b"name") != b"files" or not name:
             return
         if len(self.uploads) >= MAX_FILES:
@@ -122,6 +126,9 @@ class Receiver:
         self.uploads.append(Upload(job_id, name, path))
 
     def _part_data(self, data: bytes, start: int, end: int) -> None:
+        # Longer than any id is unknown anyway, so no more than that is kept.
+        if self._in_folder and len(self.folder_id) <= 64:
+            self.folder_id += data[start : min(end, start + 65)]
         if not self._file:
             return
         upload = self.uploads[-1]
@@ -137,7 +144,9 @@ class Receiver:
         self.complete = True
 
 
-async def receive(request: Request, media: Path, max_bytes: int) -> list[Upload]:
+async def receive(
+    request: Request, media: Path, max_bytes: int
+) -> tuple[list[Upload], str | None]:
     kind, options = parse_options_header(request.headers.get("content-type", ""))
     boundary = options.get(b"boundary")
     if kind != b"multipart/form-data" or not boundary:
@@ -159,10 +168,17 @@ async def receive(request: Request, media: Path, max_bytes: int) -> list[Upload]
         if not ok:
             for upload in receiver.uploads:
                 shutil.rmtree(upload.path.parent, ignore_errors=True)
-    return receiver.uploads
+    return receiver.uploads, receiver.folder_id.decode("utf-8", "replace") or None
 
 
-def admit(queue: Queue, uploads: list[Upload]) -> Created:
+def admit(queue: Queue, uploads: list[Upload], folder_id: str | None) -> Created:
+    if folder_id is not None:
+        try:
+            queue.folders.require(folder_id)
+        except AppError:
+            for upload in uploads:
+                shutil.rmtree(upload.path.parent, ignore_errors=True)
+            raise
     result = Created(created=[], rejected=[])
     for upload in uploads:
         try:
@@ -173,7 +189,9 @@ def admit(queue: Queue, uploads: list[Upload]) -> Created:
                     "Trim or compress it.",
                 )
             item = queue.engine.probe_upload(upload.path, upload.name)
-            result.created.append(queue.add_upload(upload.job_id, item, upload.name))
+            result.created.append(
+                queue.add_upload(upload.job_id, item, upload.name, folder_id)
+            )
         except Exception as exc:  # noqa: BLE001 - one bad file must not sink the rest
             shutil.rmtree(upload.path.parent, ignore_errors=True)
             if isinstance(exc, OSError):
@@ -196,8 +214,8 @@ def admit(queue: Queue, uploads: list[Upload]) -> Created:
 async def upload(request: Request, queue: QueueDep) -> Created | Response:
     limit = request.app.state.max_upload
     try:
-        uploads = await receive(request, queue.media, limit)
+        uploads, folder_id = await receive(request, queue.media, limit)
     except ClientDisconnect:
         # The upload was cancelled. Nobody is left to read this answer.
         return Response(status_code=400)
-    return await run_in_threadpool(admit, queue, uploads)
+    return await run_in_threadpool(admit, queue, uploads, folder_id)

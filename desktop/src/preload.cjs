@@ -26,6 +26,7 @@ if (location.protocol === "file:") {
       ipcRenderer.invoke("insa:set-settings", {
         closeToTray: next?.closeToTray,
         openAtLogin: next?.openAtLogin,
+        offerLinks: next?.offerLinks,
       }),
     setTheme: (theme) => ipcRenderer.send("insa:theme", theme),
     copySlides: (id) => ipcRenderer.invoke("insa:copy-slides", id),

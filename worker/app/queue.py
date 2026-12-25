@@ -27,6 +27,11 @@ MAX_ATTEMPTS = 3
 PROGRESS_INTERVAL = 0.2
 JOB_ID = re.compile(r"[0-9a-f]{32}")
 POST = re.compile(r"(https://www\.instagram\.com/)(?:p|reel|tv)(/[\w-]+/?)")
+YOUTUBE = "https://www.youtube.com/"
+SCREEN_AUTO = 600  # seconds: the longest video whose text is read without being asked
+FETCH_SHARE = 0.2  # of the screen's progress, for getting the video
+# What is wrong with a job's translation or screen text is written here.
+FAILURE = {"translation": "error", "screen": "screen_error"}
 
 
 class Engine:
@@ -42,6 +47,20 @@ class Engine:
         from app import download
 
         return download.fetch(url, dest, on_progress, cancelled, on_sound)
+
+    def fetch_video(
+        self, url, dest, item_index, source_id, on_progress, cancelled
+    ) -> Path:
+        from app import download
+
+        return download.fetch_video(
+            url, dest, item_index, source_id, on_progress, cancelled
+        )
+
+    def read_screen(self, video, on_segment, on_progress, cancelled):
+        from app import screen
+
+        return screen.run(video, on_segment, on_progress, cancelled)
 
     def preload(self, cancelled) -> None:
         """Start loading the speech model, without waiting for it."""
@@ -134,7 +153,7 @@ def missing() -> AppError:
 @dataclass
 class Token:
     job_id: str
-    task: str  # "transcribe" or "translate"
+    task: str  # "transcribe", "translate" or "screen"
     cancel: threading.Event = field(default_factory=threading.Event)
 
 
@@ -167,7 +186,12 @@ class Queue:
         self.lock = threading.RLock()
         self.folders = Folders(db, hub, self.lock)
         self.running: Token | None = None
+        # A screen reading that waits while something more urgent runs.
+        self.paused: Token | None = None
         self.live: dict | None = None  # lines of the running job, for late subscribers
+        # Jobs whose screen text is being read again: a cancel leaves them "done". Segments
+        # tell the same after a restart, unless the video showed no text.
+        self._read_before: set[str] = set()
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -203,28 +227,28 @@ class Queue:
                     shutil.rmtree(folder, ignore_errors=True)
 
     def _recover_job(self, row) -> None:
-        translating = row["status"] == "done"
-        interrupted = row["translation" if translating else "status"] != "queued"
-        if not translating and not fetched(row):
+        error = AppError(
+            "internal",
+            "This job was interrupted three times.",
+            "Retry it. If it stops again, restart the computer.",
+        ).as_dict()
+        worn = row["attempts"] >= MAX_ATTEMPTS
+        if row["status"] == "done":
+            self._discard_video(row["id"])
+            for column, failure in FAILURE.items():
+                if row[column] == "running":
+                    fields = {column: "error", failure: error} if worn else {}
+                    fields = fields or {column: "queued"}
+                    self.db.update(row["id"], **{f"{column}_progress": None}, **fields)
+            return
+        if not fetched(row):
             shutil.rmtree(self.folder(row["id"]), ignore_errors=True)
-        if interrupted and row["attempts"] >= MAX_ATTEMPTS:
-            error = AppError(
-                "internal",
-                "This job was interrupted three times.",
-                "Retry it. If it stops again, restart the computer.",
-            ).as_dict()
-            if translating:
-                self.db.update(row["id"], translation="error", translation_progress=None,
-                               error=error)  # fmt: skip
-            else:
-                self.db.update(row["id"], status="error", progress=None, error=error)
-        elif interrupted:
-            if translating:
-                self.db.update(
-                    row["id"], translation="queued", translation_progress=None
-                )
-            else:
-                self.db.update(row["id"], status="queued", progress=None)
+        if row["status"] == "queued":
+            return
+        if worn:
+            self.db.update(row["id"], status="error", progress=None, error=error)
+        else:
+            self.db.update(row["id"], status="queued", progress=None)
 
     # Files
 
@@ -246,6 +270,14 @@ class Queue:
         ]
         return paths if all(path.is_file() for path in paths) else None
 
+    def _discard_video(self, job_id: str) -> None:
+        """The video was fetched to read its text, and is not kept."""
+        for path in self.folder(job_id).glob("video-*"):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not delete %s", path, exc_info=True)
+
     def _on_disk(self, row) -> bool:
         if row["slides"]:
             return self.slide_files(row) is not None
@@ -265,7 +297,9 @@ class Queue:
     def _media_fields(self, job_id: str, item) -> dict:
         for picture in item.slides:
             self._adopt(job_id, picture)
+        self._adopt(job_id, getattr(item, "entry_path", None))
         return {
+            "source_id": item.source_id,
             "slides": len(item.slides) or None,
             "title": item.title,
             "author": item.author,
@@ -317,19 +351,39 @@ class Queue:
 
     # Actions
 
-    def add_url(self, url: str, again: bool = False) -> tuple[Job, bool]:
+    def _still_there(self, folder_id: str | None) -> str | None:
+        """The folder, unless it was deleted since the request was checked."""
+        if folder_id is None:
+            return None
+        try:
+            self.folders.require(folder_id)
+        except AppError:
+            return None
+        return folder_id
+
+    def add_url(
+        self, url: str, again: bool = False, folder_id: str | None = None
+    ) -> tuple[Job, bool]:
         """A job for the link, and whether the library already had it."""
         with self.lock:
             # Looked up and added under one lock, so two requests cannot both add it.
             if not again and (found := self.db.find_post(same_post(url))):
                 return found, True
             job_id = uuid.uuid4().hex
-            self.db.insert(id=job_id, kind="instagram", url=url, status="queued")
+            self.db.insert(
+                id=job_id,
+                kind="youtube" if url.startswith(YOUTUBE) else "instagram",
+                url=url,
+                status="queued",
+                folder_id=self._still_there(folder_id),
+            )
             job = self.publish(job_id)
         self._wake.set()
         return job, False
 
-    def add_upload(self, job_id: str, item, name: str) -> Job:
+    def add_upload(
+        self, job_id: str, item, name: str, folder_id: str | None = None
+    ) -> Job:
         with self.lock:
             fields = self._media_fields(job_id, item)
             fields["title"] = fields["title"] or name
@@ -338,6 +392,7 @@ class Queue:
             for path in self.folder(job_id).iterdir():
                 if path.name not in used:
                     path.unlink(missing_ok=True)
+            fields["folder_id"] = self._still_there(folder_id)
             self.db.insert(id=job_id, kind="file", status="queued", **fields)
             job = self.publish(job_id)
         self._wake.set()
@@ -348,13 +403,28 @@ class Queue:
             self._cancel(self.require(job_id))
             return self.publish(job_id)
 
+    def tokens(self, job_id: str | None = None) -> list[Token]:
+        """What has been started and not finished, of one job or of all."""
+        started = [token for token in (self.running, self.paused) if token]
+        return [t for t in started if job_id is None or t.job_id == job_id]
+
     def _cancel(self, row) -> None:
         if row["status"] in ("queued", "downloading", "transcribing"):
             self.db.update(row["id"], status="cancelled", progress=None)
-        elif row["translation"] in ("queued", "running"):
-            self.db.update(row["id"], translation="none", translation_progress=None)
-        if self.running and self.running.job_id == row["id"]:
-            self.running.cancel.set()
+        else:
+            if row["translation"] in ("queued", "running"):
+                self.db.update(row["id"], translation="none", translation_progress=None)
+            if row["screen"] in ("queued", "running"):
+                earlier = row["id"] in self._read_before or bool(
+                    self.db.segments(row["id"], "screen")
+                )
+                self.db.update(
+                    row["id"],
+                    screen="done" if earlier else "none",
+                    screen_progress=None,
+                )
+        for token in self.tokens(row["id"]):
+            token.cancel.set()
 
     def retry(self, job_id: str) -> Job:
         with self.lock:
@@ -364,10 +434,15 @@ class Queue:
                 self.db.update(
                     job_id, status="queued", progress=None, error=None, attempts=0,
                     language=None, device=None, translation="none",
-                    translation_progress=None, queued_at=now(),
+                    translation_progress=None, screen="none", screen_progress=None,
+                    screen_error=None, queued_at=now(),
                 )  # fmt: skip
-            elif row["translation"] == "error":
-                self._queue_translation(job_id)
+                self._read_before.discard(job_id)
+            else:
+                if row["translation"] == "error":
+                    self._queue_translation(job_id)
+                if row["screen"] == "error":
+                    self._queue_screen(job_id)
             job = self.publish(job_id)
         self._wake.set()
         return job
@@ -398,6 +473,34 @@ class Queue:
         self.db.update(job_id, translation="queued", translation_progress=None, error=None,
                        attempts=0, queued_at=now())  # fmt: skip
 
+    def read_screen(self, job_id: str) -> Job:
+        """Read the text shown in the video, again if it had been."""
+        with self.lock:
+            row = self.require(job_id)
+            if row["status"] != "done":
+                raise AppError(
+                    "not_ready",
+                    "The transcript is not finished yet.",
+                    "Read the text on screen once the job is done.",
+                    409,
+                )
+            nothing_to_do = row["kind"] == "file" or row["slides"]
+            if nothing_to_do or row["screen"] in ("queued", "running"):
+                return to_job(row)
+            self._queue_screen(job_id)
+            job = self.publish(job_id)
+        self._wake.set()
+        return job
+
+    def _queue_screen(self, job_id: str) -> None:
+        row = self.db.row(job_id)
+        if row["screen"] == "done":
+            self._read_before.add(job_id)
+        # One count serves both, and a running translation is in the middle of using it.
+        attempts = {} if row["translation"] == "running" else {"attempts": 0}
+        self.db.update(job_id, screen="queued", screen_progress=None, screen_error=None,
+                       queued_at=now(), **attempts)  # fmt: skip
+
     def put_in_folder(self, job_id: str, folder_id: str | None) -> Job:
         with self.lock:
             self.require(job_id)
@@ -409,24 +512,29 @@ class Queue:
     def delete(self, job_id: str) -> None:
         with self.lock:
             row = self.require(job_id)
-            if self.running and self.running.job_id == job_id:
+            if self.tokens(job_id):
                 self._set_aside(row)
             self.db.update(job_id, deleted_at=time.time())
             self.hub.publish("removed", {"id": job_id})
 
     def _set_aside(self, row) -> None:
         """Stop a running job but leave it in line, so that restore is a true undo."""
-        self.running.cancel.set()
+        for token in self.tokens(row["id"]):
+            token.cancel.set()
         attempts = max(row["attempts"] - 1, 0)
         # A job the user had already cancelled has neither state and stays cancelled.
         if row["status"] in ("downloading", "transcribing"):
             self.db.update(row["id"], status="queued", progress=None, attempts=attempts)
-        elif row["translation"] == "running":
+        if row["translation"] == "running":
             self.db.update(
                 row["id"],
                 translation="queued",
                 translation_progress=None,
                 attempts=attempts,
+            )
+        if row["screen"] == "running":
+            self.db.update(
+                row["id"], screen="queued", screen_progress=None, attempts=attempts
             )
 
     def restore(self, job_id: str) -> Job:
@@ -444,7 +552,7 @@ class Queue:
         with self.lock:
             age = self.purge_after if older_than is None else older_than
             for job_id in self.db.expired(age):
-                if self.running and self.running.job_id == job_id:
+                if self.tokens(job_id):
                     continue
                 shutil.rmtree(self.folder(job_id), ignore_errors=True)
                 # Windows keeps a file that is still being streamed; try again next round.
@@ -472,21 +580,33 @@ class Queue:
                 log.exception("queue error")
             self._wake.wait(1.0)
 
-    def _claim(self) -> Token | None:
+    def _claim(self, urgent: bool = False) -> Token | None:
+        """Start what is next in line. `urgent` is what a screen reading makes way for."""
+        only = "AND 'queued' IN (status, translation) " if urgent else ""
         with self.lock:
             # Asked every second while idle, so it reads only the jobs that are waiting.
+            # Transcripts first, then translations, then the text on screen.
             rows = self.db.rows(
                 f"deleted_at IS NULL AND {ACTIVE} AND (status = 'queued' OR "
-                "(status = 'done' AND translation = 'queued')) ORDER BY queued_at, rowid LIMIT 1",
+                f"(status = 'done' AND 'queued' IN (translation, screen))) {only}ORDER BY "
+                "CASE WHEN status = 'queued' THEN 0 WHEN translation = 'queued' THEN 1 "
+                "ELSE 2 END, queued_at, rowid LIMIT 1",
                 index="jobs_busy",
             )
             if not rows:
                 return None
             row = rows[0]
             fields = {"attempts": row["attempts"] + 1}
-            if row["status"] == "done":
+            if row["status"] == "done" and row["translation"] == "queued":
                 fields |= {"translation": "running", "translation_progress": None}
                 task = "translate"
+            elif row["status"] == "done":
+                fields |= {
+                    "screen": "running",
+                    "screen_progress": None,
+                    "screen_error": None,
+                }
+                task = "screen"
             else:
                 status = "transcribing" if self._on_disk(row) else "downloading"
                 fields |= {"status": status, "progress": None, "error": None}
@@ -500,6 +620,8 @@ class Queue:
         try:
             if token.task == "translate":
                 self._translate(token)
+            elif token.task == "screen":
+                self._screen(token)
             else:
                 self._process(token)
         except Cancelled:
@@ -513,6 +635,22 @@ class Queue:
             with self.lock:
                 self.running = None
                 self.live = None
+
+    def _make_way(self, token: Token) -> None:
+        """Do what is more urgent first. Called between two pictures of a video."""
+        with self.lock:
+            if self._cancelled(token) or not self._claim(urgent=True):
+                return
+            self.paused, live = token, self.live
+            self.live = None
+        try:
+            while self.running:
+                self._run(self.running)
+                if not self._stop.is_set():
+                    self._claim(urgent=True)
+        finally:
+            with self.lock:
+                self.running, self.paused, self.live = token, None, live
 
     def _cancelled(self, token: Token) -> bool:
         return token.cancel.is_set() or self._stop.is_set()
@@ -553,6 +691,13 @@ class Queue:
     def _failed(self, token: Token, exc: Exception) -> None:
         if isinstance(exc, AppError):
             error = exc.as_dict()
+        elif token.task == "screen":
+            log.error("job %s failed", token.job_id, exc_info=exc)
+            error = AppError(
+                "internal",
+                "The text in the video could not be read.",
+                "Try again. The worker log has the details.",
+            ).as_dict()
         else:
             log.error("job %s failed", token.job_id, exc_info=exc)
             error = AppError(
@@ -567,6 +712,10 @@ class Queue:
             if token.task == "translate":
                 self.db.update(token.job_id, translation="error", translation_progress=None,
                                error=error)  # fmt: skip
+            elif token.task == "screen":
+                # The transcript is fine, so this never touches status or error.
+                self.db.update(token.job_id, screen="error", screen_progress=None,
+                               screen_error=error)  # fmt: skip
             else:
                 if not fetched(row):
                     shutil.rmtree(self.folder(token.job_id), ignore_errors=True)
@@ -642,9 +791,8 @@ class Queue:
 
     def _drop_copied(self, job_id: str, first, rest: list) -> None:
         def files(item) -> list:
-            return [
-                p for p in (item.audio_path, item.thumbnail_path, *item.slides) if p
-            ]
+            found = (item.audio_path, item.thumbnail_path, *item.slides)
+            return [p for p in (*found, getattr(item, "entry_path", None)) if p]
 
         keep = {Path(p).resolve() for p in files(first)}
         folder = self.folder(job_id).resolve()
@@ -775,6 +923,15 @@ class Queue:
         with self.lock:
             if self._cancelled(token):
                 raise Cancelled
+            row = self.db.row(token.job_id)
+            if (
+                row["kind"] == "instagram"
+                and not row["slides"]
+                and row["duration"] is not None
+                and row["duration"] <= SCREEN_AUTO
+            ):
+                # Read afterwards, so the transcript is not kept waiting.
+                extra = extra | {"screen": "queued", "queued_at": now()}
             with self.db.tx():
                 self.db.replace_segments(token.job_id, "original", segments)
                 self.db.update(
@@ -802,4 +959,44 @@ class Queue:
                 self.db.replace_segments(token.job_id, "english", segments)
                 self.db.update(token.job_id, translation="done", translation_progress=None,
                                error=None, attempts=0)  # fmt: skip
+            self.publish(token.job_id)
+
+    def _screen(self, token: Token) -> None:
+        row = self.db.row(token.job_id)
+        report = self._progress(token, "screen_progress")
+
+        def fetching(value: float | None) -> None:
+            if value is not None:
+                report(value * FETCH_SHARE)
+
+        def cancelled() -> bool:
+            return self._cancelled(token)
+
+        def between() -> bool:
+            self._make_way(token)
+            return self._cancelled(token)
+
+        self._discard_video(token.job_id)
+        try:
+            video = self.engine.fetch_video(
+                row["url"], self.folder(token.job_id), row["item_index"],
+                row["source_id"], fetching, cancelled,
+            )  # fmt: skip
+            segments = self.engine.read_screen(
+                video,
+                self._live_lines(token, "screen"),
+                lambda value: report(FETCH_SHARE + value * (1 - FETCH_SHARE)),
+                between,
+            )
+        finally:
+            self._discard_video(token.job_id)
+        with self.lock:
+            if self._cancelled(token):
+                raise Cancelled
+            with self.db.tx():
+                segments = [to_segment(s) for s in segments]
+                self.db.replace_segments(token.job_id, "screen", segments)
+                self.db.update(token.job_id, screen="done", screen_progress=None,
+                               screen_error=None, attempts=0)  # fmt: skip
+            self._read_before.discard(token.job_id)
             self.publish(token.job_id)

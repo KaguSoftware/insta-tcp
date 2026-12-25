@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, toApiError } from "@/lib/api";
-import { newestFirst, upsert } from "@/lib/store";
-import type { Job } from "@/lib/types";
+import { merged, newestFirst, upsert } from "@/lib/store";
+import type { Job, JobList } from "@/lib/types";
 import { useStore } from "../shared/useStore";
 
 const PAGE = 50;
@@ -49,52 +49,79 @@ export function useOlder(ready: boolean, loaded: number) {
   return end;
 }
 
-// Kept past the page, so coming back from a transcript finds the folder as it was.
-let lastFolder: { id: string; jobs: Job[] } | null = null;
+// Kept past the page, so coming back from a transcript finds each list as it was.
+const lists = new Map<string, Job[]>();
 
-/** Everything directly in a folder, newest first. `known` is false until the server has answered. */
-export function useFolderJobs(id: string | undefined): { jobs: Job[]; known: boolean; failed: string } {
-  const all = useJobs();
-  const hidden = useStore((s) => s.hidden);
+/** Every page of a list from the server. Null key asks for nothing. */
+function useList(key: string | null, page: (offset: number, signal: AbortSignal) => Promise<JobList>) {
   const ready = useStore((s) => s.ready);
   // Deleting a folder moves what it held, so any change to them is a reason to ask again.
   const folders = useStore((s) => s.folders);
   const epoch = useStore((s) => s.epoch);
-  const [found, setFound] = useState<Job[] | null>(() => (lastFolder && lastFolder.id === id ? lastFolder.jobs : null));
-  const [failed, setFailed] = useState("");
+  const [answer, setAnswer] = useState<{ key: string; failed: string } | null>(null);
+  const fetcher = useRef(page);
   useEffect(() => {
-    if (!id || !ready) return;
+    fetcher.current = page;
+  });
+  useEffect(() => {
+    if (!key || !ready) return;
     const abort = new AbortController();
     void (async () => {
       const jobs: Job[] = [];
       try {
         for (;;) {
-          const page = await api.listFolder(id, jobs.length, abort.signal);
-          jobs.push(...page.jobs);
-          if (!page.jobs.length || jobs.length >= page.total) break;
+          const next = await fetcher.current(jobs.length, abort.signal);
+          jobs.push(...next.jobs);
+          if (!next.jobs.length || jobs.length >= next.total) break;
         }
         if (abort.signal.aborted) return;
-        lastFolder = { id, jobs };
-        setFound(jobs);
-        setFailed("");
+        lists.set(key, jobs);
+        setAnswer({ key, failed: "" });
       } catch (cause) {
-        if (!abort.signal.aborted) setFailed(toApiError(cause).message);
+        if (!abort.signal.aborted) setAnswer({ key, failed: toApiError(cause).message });
       }
     })();
     return () => abort.abort();
-  }, [id, ready, folders, epoch]);
-  const jobs = useMemo(() => {
-    if (!id) return [];
-    // Live state wins over the fetched copy: it knows what has been moved since.
-    const live = new Set(all.map((job) => job.id));
-    const older = (found ?? []).filter((job) => !live.has(job.id) && !hidden.has(job.id));
-    return [...all, ...older].filter((job) => job.folderId === id).sort(newestFirst);
-  }, [id, all, found, hidden]);
-  return { jobs, known: found !== null, failed };
+  }, [key, ready, folders, epoch]);
+  return { found: (key ? lists.get(key) : null) ?? null, failed: answer && answer.key === key ? answer.failed : "" };
 }
+
+/** A fetched list kept current. `known` is false until the server has answered. */
+function useKept(key: string | null, page: (offset: number, signal: AbortSignal) => Promise<JobList>, keep: (job: Job) => boolean) {
+  const all = useJobs();
+  const hidden = useStore((s) => s.hidden);
+  const { found, failed } = useList(key, page);
+  return { jobs: key ? merged(all, found, hidden, keep) : [], known: found !== null, failed };
+}
+
+/** Everything directly in a folder, newest first. "none" is what is in no folder. */
+export const useFolderJobs = (id: string | undefined) =>
+  useKept(
+    id ? `folder:${id}` : null,
+    (offset, signal) => api.listFolder(id!, offset, signal),
+    (job) => (job.folderId ?? "none") === id,
+  );
+
+/** Every transcript not yet marked as used, asked for only while `on`. */
+export const useUnused = (on: boolean) =>
+  useKept(
+    on ? "unused" : null,
+    (offset, signal) => api.listUnused(offset, signal),
+    (job) => !job.usedAt,
+  );
+
+export const usePinned = () =>
+  useKept(
+    "pinned",
+    // The server's limit of 200 is far more than anyone keeps at hand.
+    async (offset, signal) => (offset ? { jobs: [], total: 0 } : api.listPinned(signal)),
+    (job) => Boolean(job.pinnedAt),
+  );
 
 export interface Found {
   query: string;
+  /** Only the unused ones were asked for. */
+  unused: boolean;
   jobs: Job[];
   total: number;
   failed?: string;
@@ -104,8 +131,8 @@ export interface Found {
 let lastFound: Found | null = null;
 
 /** Server search. Old results stay on screen until new ones land. */
-export function useSearch(query: string): Found | null {
-  const [result, setResult] = useState<Found | null>(() => (lastFound?.query === query ? lastFound : null));
+export function useSearch(query: string, unused = false): Found | null {
+  const [result, setResult] = useState<Found | null>(() => (lastFound?.query === query && lastFound.unused === unused ? lastFound : null));
   // Asked before the first snapshot, the worker may not be there to answer.
   const ready = useStore((s) => s.ready);
   if (!query && result) setResult(null);
@@ -114,17 +141,17 @@ export function useSearch(query: string): Found | null {
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const found = await api.list(query, 0, abort.signal);
-        lastFound = { query, jobs: found.jobs, total: found.total };
+        const found = await api.list(query, 0, abort.signal, unused ? false : undefined);
+        lastFound = { query, unused, jobs: found.jobs, total: found.total };
         setResult(lastFound);
       } catch (cause) {
-        if (!abort.signal.aborted) setResult({ query, jobs: [], total: 0, failed: toApiError(cause).message });
+        if (!abort.signal.aborted) setResult({ query, unused, jobs: [], total: 0, failed: toApiError(cause).message });
       }
     }, 180);
     return () => {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [query, ready]);
+  }, [query, unused, ready]);
   return query ? result : null;
 }

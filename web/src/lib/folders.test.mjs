@@ -1,7 +1,7 @@
 // node --test src/lib/folders.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foldersAround, foldersIn, outline } from "./folders.ts";
+import { countIn, foldersAround, foldersIn, outline } from "./folders.ts";
 import { initial, withEvent, withJob } from "./store.ts";
 
 const folder = (id, parentId = null, name = id) => ({ id, name, parentId });
@@ -26,4 +26,9 @@ test("jobs in a deleted folder follow what was inside it", () => {
   assert.deepEqual([next.jobs.a.folderId, next.jobs.b.folderId, next.folders.length], ["software", "api", 1]);
   assert.equal(next.jobs.b, s.jobs.b);
   assert.equal(withEvent(s, "folders", { folders: [], moved: null }).jobs, s.jobs);
+});
+
+test("a folder counts what its subfolders hold", () => {
+  const counts = { software: 1, css: 2, cooking: 4 };
+  assert.deepEqual(["software", "web", "api"].map((id) => countIn(all, counts, id)), [3, 2, 0]);
 });

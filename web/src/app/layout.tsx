@@ -4,7 +4,7 @@ import { fontVariables } from "@/lib/fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  description: "Turn Instagram reels and carousels into text on this computer.",
+  description: "Turn Instagram posts and YouTube videos into text on this computer.",
 };
 
 export const viewport: Viewport = {

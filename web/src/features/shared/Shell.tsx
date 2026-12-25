@@ -1,17 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageScrollbar, ToastProvider, TooltipProvider } from "@/components/ui";
 import { getState, set } from "@/lib/store";
 import { addFiles } from "./intake";
 import { Sidebar, TopBar } from "./Frame";
 import { useSecure } from "./media";
-import { goNew, HISTORY, HOME, NEW } from "./nav";
+import { goNew, HIGHLIGHTS, HISTORY, HOME, NEW, UNSORTED } from "./nav";
 import { useSystemTheme } from "./Reading";
 import { useUpdates } from "./useUpdates";
+import { useAddLinks } from "./useAddLinks";
 import { useStore } from "./useStore";
 import { api, ApiFailure } from "@/lib/api";
+import { postLinks } from "@/lib/format";
 import { FolderDialog } from "../folders/FolderDialog";
 import { Keys } from "./Keys";
 import { PhoneDialog } from "./PhoneDialog";
@@ -54,8 +56,10 @@ function useDrop() {
         void addFiles(files).then((id) => id && router.push(`/t/${id}`));
         return;
       }
-      const text = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
-      if (!text) return;
+      const dropped = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
+      if (!dropped) return;
+      // Only the links of a dragged message; anything else is left for Transcribe to explain.
+      const text = postLinks(dropped).join("\n") || dropped;
       const { draft } = getState();
       set({ draft: draft.trim() ? `${draft.trim()}\n${text.trim()}` : text.trim(), notice: null });
       if (location.pathname !== NEW) router.push(NEW);
@@ -69,19 +73,36 @@ function useDrop() {
   return over;
 }
 
-/** The desktop app asks for a page: from its tray, its menu or a notification. */
-function useShellPaths() {
+const PLACES = [HOME, NEW, HISTORY, UNSORTED, HIGHLIGHTS];
+
+/** The desktop app asks for a page: from its tray, its menu or a notification. Inside the toasts, for what adding says. */
+function ShellPaths() {
   const router = useRouter();
+  const add = useAddLinks();
   useEffect(
     () =>
       window.insa?.onOpen((path) => {
-        if (path !== HOME && path !== NEW && path !== HISTORY && !/^\/t\/[0-9a-f]+$/i.test(path)) return;
+        // Only the shell can ask for this: a page loaded with the same address merely fills the field.
+        const link = path.startsWith(`${NEW}?`) ? new URLSearchParams(path.slice(NEW.length + 1)).get("link") : null;
+        if (!link && !PLACES.includes(path) && !/^\/t\/[0-9a-f]+$/i.test(path)) return;
         set({ drawer: false, panel: null });
-        if (path === NEW) goNew(location.pathname, router.push);
+        if (path === NEW || link) goNew(location.pathname, router.push);
         else if (path !== location.pathname) router.push(path);
+        const urls = link ? postLinks(link).slice(0, 1) : [];
+        // It was copied outside the app, so it belongs to no folder here.
+        if (urls.length) void add(urls, { keepDraft: true, folderId: null });
       }),
-    [router],
+    [router, add],
   );
+  return null;
+}
+
+/** New links go into the folder the user came from. New keeps what is chosen there. */
+function useTargetFolder() {
+  const path = usePathname();
+  useEffect(() => {
+    if (path !== NEW) set({ target: /^\/f\/([^/]+)/.exec(path)?.[1] ?? null });
+  }, [path]);
 }
 
 /** Whether phone access can be managed from here. A phone is told 403 and never sees the entry. */
@@ -110,7 +131,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const secure = useSecure();
   // Only the desktop app closes itself to update, so only it says so.
   const installing = useStore((s) => s.update?.state === "installing" && Boolean(window.insa));
-  useShellPaths();
+  useTargetFolder();
   useRemoteCheck(useStore((s) => s.ready));
   useSystemTheme();
   return (
@@ -154,6 +175,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <Keys />
         <Updates />
+        <ShellPaths />
         <ShortcutsDialog />
         <PhoneDialog />
         <FolderDialog />
