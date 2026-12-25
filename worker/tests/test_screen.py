@@ -482,9 +482,9 @@ def test_what_the_first_fetch_was_told_goes_with_its_own_job(api, engine, tmp_pa
     )
     for job in jobs:
         folder = tmp_path / "media" / job["id"]
-        assert [p.name for p in folder.glob("entry-*")] == [
-            f"entry-{job['itemIndex']}.json"
-        ]
+        own = [f"entry-{job['itemIndex']}.json"]
+        # The jobs are there a moment before the copies are cleared away.
+        wait_for(lambda f=folder, o=own: [p.name for p in f.glob("entry-*")] == o)
     engine.hold = False
     for job in jobs:
         api.until(job["id"], "screen", "done")
