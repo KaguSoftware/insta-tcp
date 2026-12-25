@@ -49,6 +49,50 @@ export function useOlder(ready: boolean, loaded: number) {
   return end;
 }
 
+// Kept past the page, so coming back from a transcript finds the folder as it was.
+let lastFolder: { id: string; jobs: Job[] } | null = null;
+
+/** Everything directly in a folder, newest first. `known` is false until the server has answered. */
+export function useFolderJobs(id: string | undefined): { jobs: Job[]; known: boolean; failed: string } {
+  const all = useJobs();
+  const hidden = useStore((s) => s.hidden);
+  const ready = useStore((s) => s.ready);
+  // Deleting a folder moves what it held, so any change to them is a reason to ask again.
+  const folders = useStore((s) => s.folders);
+  const epoch = useStore((s) => s.epoch);
+  const [found, setFound] = useState<Job[] | null>(() => (lastFolder && lastFolder.id === id ? lastFolder.jobs : null));
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    if (!id || !ready) return;
+    const abort = new AbortController();
+    void (async () => {
+      const jobs: Job[] = [];
+      try {
+        for (;;) {
+          const page = await api.listFolder(id, jobs.length, abort.signal);
+          jobs.push(...page.jobs);
+          if (!page.jobs.length || jobs.length >= page.total) break;
+        }
+        if (abort.signal.aborted) return;
+        lastFolder = { id, jobs };
+        setFound(jobs);
+        setFailed("");
+      } catch (cause) {
+        if (!abort.signal.aborted) setFailed(toApiError(cause).message);
+      }
+    })();
+    return () => abort.abort();
+  }, [id, ready, folders, epoch]);
+  const jobs = useMemo(() => {
+    if (!id) return [];
+    // Live state wins over the fetched copy: it knows what has been moved since.
+    const live = new Set(all.map((job) => job.id));
+    const older = (found ?? []).filter((job) => !live.has(job.id) && !hidden.has(job.id));
+    return [...all, ...older].filter((job) => job.folderId === id).sort(newestFirst);
+  }, [id, all, found, hidden]);
+  return { jobs, known: found !== null, failed };
+}
+
 export interface Found {
   query: string;
   jobs: Job[];

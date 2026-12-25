@@ -22,7 +22,7 @@ const wait = (ms) => {
   for (let i = 0; i < ms; i += 10) mock.timers.tick(10);
 };
 const snapshot = () =>
-  globalThis.source.listeners.snapshot({ data: JSON.stringify({ jobs: [], model: { transcribe: "ready", translate: "ready" }, live: null }) });
+  globalThis.source.listeners.snapshot({ data: JSON.stringify({ jobs: [], folders: [], model: { transcribe: "ready", translate: "ready" }, live: null }) });
 
 test("retries come quickly at first and then back off", () => {
   assert.equal(retryDelay(0, false, 0), 150);

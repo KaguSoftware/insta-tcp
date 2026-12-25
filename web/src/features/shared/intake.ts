@@ -36,6 +36,7 @@ function standIns(items: Pick<Job, "kind" | "url" | "title">[]) {
     hasThumbnail: false,
     hasAudio: false,
     mediaKey: "",
+    folderId: null,
     language: null,
     device: null,
     translation: "none",

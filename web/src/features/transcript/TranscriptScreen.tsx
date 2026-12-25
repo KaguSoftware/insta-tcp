@@ -10,7 +10,7 @@ import { direction, jobName, languageName, percent, plainText, sentenceAt, spoke
 import { slideCount, slidesHtml, slidesText } from "@/lib/slides";
 import { getState, hide, isSending, newestFirst, set, upsert } from "@/lib/store";
 import type { Job, TranscriptLang } from "@/lib/types";
-import { Cover } from "../library/Entry";
+import { Cover, folderItem } from "../library/Entry";
 import { goNew, HISTORY } from "../shared/nav";
 import { Reading } from "../shared/Reading";
 import { ariaKeys, keyLabel, useShortcut } from "../shared/shortcuts";
@@ -95,6 +95,7 @@ function Reader({ job }: { job: Job }) {
   const phone = usePhone();
   const { toast } = useToast();
   const model = useStore((s) => s.model);
+  const folders = useStore((s) => s.folders);
   const lines = useLines(job.id, job);
   const [wanted, setWanted] = useState(false);
   const [times, setTimes] = useState(false);
@@ -346,12 +347,14 @@ function Reader({ job }: { job: Job }) {
   };
 
   const name = jobName(job);
+  const folder = folders.find((f) => f.id === job.folderId);
   const language = languageName(job.language);
   const facts = [
     job.author ? `From ${job.author.startsWith("@") ? job.author : `@${job.author}`}` : job.kind === "file" ? "From a file" : null,
     slides ? slideCount(slides) : null,
     job.duration ? spoken(job.duration) : null,
     foreign && language ? `in ${language}` : null,
+    folder ? `in the folder ${folder.name}` : null,
   ].filter(Boolean);
 
   // Slides are read with a model that comes with the app.
@@ -393,6 +396,7 @@ function Reader({ job }: { job: Job }) {
     ...(phone ? [{ label: "Text and theme", icon: "settings" as const, opens: true, onSelect: () => setAa(true) }] : []),
     ...(job.url ? [{ label: "Open original post", icon: "link" as const, onSelect: () => void window.open(job.url!, "_blank", "noopener,noreferrer") }] : []),
     ...(job.caption ? [{ label: caption ? "Hide caption" : "Show caption", icon: "caption" as const, onSelect: () => setCaption(!caption) }] : []),
+    folderItem(job),
     { label: "Delete", icon: "trash", danger: true, shortcut: keyLabel("delete"), onSelect: remove },
   ];
   const more = <Menu trigger={<IconButton icon="more" label="More" variant="secondary" />} items={items} />;

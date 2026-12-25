@@ -150,6 +150,16 @@ Press `?` in the app for the same list. On a Mac keyboard, use Command for Ctrl 
 
 In History, the arrow keys move and `Enter` opens.
 
+## Folders
+
+Sort transcripts into folders, such as *Software* with *Front end* and *Back end* inside it, or *Cooking*. Folders can be up to 5 levels deep, and a transcript is in one folder at a time.
+
+- **Make one:** choose the plus beside **Folders** in the sidebar. For a subfolder, open a folder, then its more menu, then **New folder inside**.
+- **Fill it:** choose **Add to folder** in a transcript's more menu. You can make a new folder there too.
+- **Change it:** a folder's more menu has **Rename**, **Move** and **Delete folder**. Deleting a folder never deletes transcripts: what was inside moves up one level.
+
+History still shows everything, with the folder's name on each entry, and search looks through all folders.
+
 ## Exports
 
 **Copy** puts the transcript on the clipboard. **Export** saves it as a file:

@@ -17,8 +17,9 @@ def list_jobs(
     q: Annotated[str, Query(max_length=500)] = "",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
+    folder: Annotated[str | None, Query(max_length=32)] = None,
 ) -> JobList:
-    jobs, total = queue.db.list_jobs(q, limit, offset)
+    jobs, total = queue.db.list_jobs(q, limit, offset, folder)
     return JobList(jobs=jobs, total=total)
 
 

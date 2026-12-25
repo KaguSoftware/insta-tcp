@@ -1,12 +1,15 @@
 "use client";
 
 import { AnimatePresence, useReducedMotion } from "motion/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Button, SearchField, SegmentedControl } from "@/components/ui";
+import { Button, IconButton, Menu, SearchField, SegmentedControl } from "@/components/ui";
+import { folderPath, foldersAround, foldersIn } from "@/lib/folders";
 import { dayGroup } from "@/lib/format";
 import { set } from "@/lib/store";
-import type { Job } from "@/lib/types";
+import type { Folder, Job } from "@/lib/types";
+import { Icon } from "@/components/icons";
 import { pasteLink } from "../shared/intake";
 import { goNew, HISTORY, PAGE_SEARCH, SIDE_SEARCH } from "../shared/nav";
 import { useSecure } from "../shared/media";
@@ -14,7 +17,7 @@ import { StateMessage } from "../shared/StateMessage";
 import { ariaKeys, keyLabel, useMac } from "../shared/shortcuts";
 import { useStore } from "../shared/useStore";
 import { useJobActions } from "./actions";
-import { useJobs, useOlder, useSearch } from "./data";
+import { useFolderJobs, useJobs, useOlder, useSearch } from "./data";
 import { Entry } from "./Entry";
 import { Tile } from "./Tile";
 import { setView, useView, type View } from "./view";
@@ -110,8 +113,49 @@ const tiles = "grid grid-cols-2 gap-3 px-2 sm:grid-cols-3";
 
 const heading = "px-2 pt-6 pb-2 text-sm font-[650] tracking-normal text-muted";
 
-/** The History page: every transcript, or what matches the search. */
-export function Library() {
+/** The folders around this one, its name, and what can be done with it. */
+function FolderHead({ folder }: { folder: Folder }) {
+  const folders = useStore((s) => s.folders);
+  const around = foldersAround(folders, folder);
+  return (
+    <div className="min-w-0 flex-1">
+      {around.length ? (
+        <nav aria-label="Folders around this one" className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted">
+          {around.map((f) => (
+            <span key={f.id} className="flex min-w-0 items-center gap-1.5">
+              <Link href={folderPath(f.id)} dir="auto" className="truncate rounded-chip underline underline-offset-4 hover:text-text pointer-coarse:py-2.5">
+                {f.name}
+              </Link>
+              <span aria-hidden>/</span>
+            </span>
+          ))}
+        </nav>
+      ) : null}
+      <h1 data-fallback tabIndex={-1} dir="auto" className="line-clamp-2 text-left text-2xl [overflow-wrap:anywhere] outline-none focus-visible:outline-none">
+        {folder.name}
+      </h1>
+    </div>
+  );
+}
+
+function FolderMenu({ folder }: { folder: Folder }) {
+  const open = (mode: "rename" | "move" | "delete") => () => set({ folderPanel: { mode, folder } });
+  return (
+    <Menu
+      trigger={<IconButton icon="more" variant="secondary" label="More for this folder" />}
+      items={[
+        { label: "New folder inside", icon: "plus", opens: true, onSelect: () => set({ folderPanel: { mode: "new", parentId: folder.id } }) },
+        { label: "Rename", icon: "pencil", opens: true, onSelect: open("rename") },
+        { label: "Move", icon: "folder", opens: true, onSelect: open("move") },
+        "separator",
+        { label: "Delete folder", icon: "trash", danger: true, opens: true, onSelect: open("delete") },
+      ]}
+    />
+  );
+}
+
+/** The History page: every transcript, or what matches the search. With a folder, only what is in it. */
+export function Library({ folderId }: { folderId?: string }) {
   const reduced = useReducedMotion();
   const secure = useSecure();
   const mac = useMac();
@@ -120,28 +164,35 @@ export function Library() {
   const jobs = useStore((s) => s.jobs);
   const hidden = useStore((s) => s.hidden);
   const ready = useStore((s) => s.ready);
-  const typed = useStore((s) => s.query);
+  const query = useStore((s) => s.query);
+  // A search covers the whole library, so it belongs to History.
+  const typed = folderId ? "" : query;
+  const folders = useStore((s) => s.folders);
+  const folder = folders.find((f) => f.id === folderId);
+  const inside = useFolderJobs(folderId);
   const gettingModel = useStore((s) => s.model.transcribe.state === "downloading");
   const search = useSearch(typed.trim());
   const act = useJobActions();
   const view = useView();
   const grid = view === "grid";
   const Item = grid ? Tile : Entry;
-  const end = useOlder(ready && !typed, all.length);
+  const end = useOlder(ready && !typed && !folderId, all.length);
   useEscapeClears(PAGE_SEARCH);
   useDownFromSidebar();
 
   // Live state wins over the copy the search returned.
-  const shown = search ? search.jobs.filter((j) => !hidden.has(j.id)).map((j) => jobs[j.id] ?? j) : all;
+  const shown = search ? search.jobs.filter((j) => !hidden.has(j.id)).map((j) => jobs[j.id] ?? j) : folderId ? inside.jobs : all;
+  const subfolders = folder ? foldersIn(folders, folder.id) : [];
+  const waiting = folderId ? (!ready || !inside.known) && !inside.failed && !shown.length : !ready && !all.length;
 
   // New results start at the top. Not on arrival: coming back keeps the place.
-  const query = search?.query;
-  const last = useRef(query);
+  const answered = search?.query;
+  const last = useRef(answered);
   useEffect(() => {
-    if (last.current === query) return;
-    last.current = query;
+    if (last.current === answered) return;
+    last.current = answered;
     window.scrollTo({ top: 0 });
-  }, [query]);
+  }, [answered]);
 
   let status = "";
   if (search && !search.failed) {
@@ -149,31 +200,71 @@ export function Library() {
     status = `${total} ${total === 1 ? "match" : "matches"} for “${search.query}”`;
   } else if (!search && typed.trim()) status = "Searching";
 
+  if (folderId && ready && !folder) {
+    return (
+      <main className="mx-auto w-full max-w-[40rem] px-5 pt-8 pb-24 lg:pt-16">
+        <title>Folder</title>
+        <StateMessage title="This folder does not exist any more." hint="What was in it is still in History.">
+          <Button variant="primary" icon="history" onClick={() => router.push(HISTORY)}>
+            Open History
+          </Button>
+        </StateMessage>
+      </main>
+    );
+  }
+
   let place = 0;
   return (
     <main onKeyDown={walk} data-library className="mx-auto w-full max-w-[40rem] px-5 pt-8 pb-24 lg:pt-16">
-      <title>History</title>
+      <title>{folderId ? (folder?.name ?? "Folder") : "History"}</title>
       {/* The count shares the heading's line, so searching moves nothing. */}
       <div className="flex min-h-10 items-center gap-4">
-        <h1 data-fallback tabIndex={-1} className="shrink-0 text-2xl outline-none focus-visible:outline-none">
-          History
-        </h1>
-        <p role="status" dir="auto" className="min-w-0 flex-1 truncate pt-1.5 text-sm text-muted tabular-nums">
-          {status}
-        </p>
+        {folderId ? (
+          folder ? (
+            <FolderHead folder={folder} />
+          ) : (
+            <span className="flex-1" />
+          )
+        ) : (
+          <>
+            <h1 data-fallback tabIndex={-1} className="shrink-0 text-2xl outline-none focus-visible:outline-none">
+              History
+            </h1>
+            <p role="status" dir="auto" className="min-w-0 flex-1 truncate pt-1.5 text-sm text-muted tabular-nums">
+              {status}
+            </p>
+          </>
+        )}
         {/* Made anew once the choice is known, so its marker starts there instead of sliding. */}
         <SegmentedControl key={view ? "known" : "unknown"} label="View" options={VIEWS} value={grid ? "grid" : "list"} onValueChange={setView} className="shrink-0" />
+        {folder ? <FolderMenu folder={folder} /> : null}
       </div>
-      <SearchField
-        id={PAGE_SEARCH}
-        label="Search transcripts"
-        placeholder="Search"
-        shortcut={mac === null ? undefined : keyLabel("search", mac)}
-        aria-keyshortcuts={ariaKeys("search", mac ?? false)}
-        value={typed}
-        onValueChange={(query) => set({ query })}
-        className="mt-4 lg:hidden"
-      />
+      {folderId ? null : (
+        <SearchField
+          id={PAGE_SEARCH}
+          label="Search transcripts"
+          placeholder="Search"
+          shortcut={mac === null ? undefined : keyLabel("search", mac)}
+          aria-keyshortcuts={ariaKeys("search", mac ?? false)}
+          value={typed}
+          onValueChange={(next) => set({ query: next })}
+          className="mt-4 lg:hidden"
+        />
+      )}
+      {subfolders.length ? (
+        <ul aria-label="Folders inside" className="-mx-2 mt-4 flex flex-col gap-0.5">
+          {subfolders.map((f) => (
+            <li key={f.id}>
+              <Link href={folderPath(f.id)} className="flex h-11 items-center gap-3 rounded-control px-2 font-medium hover:bg-fill">
+                <Icon name="folder" />
+                <span dir="auto" className="min-w-0 flex-1 truncate text-left">
+                  {f.name}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div data-list data-grid={grid || undefined} className="-mx-2 mt-2">
         {groups(shown).map(([name, list]) => (
           <section key={name} aria-label={name}>
@@ -200,7 +291,12 @@ export function Library() {
           <p className="px-2 pt-5 text-sm text-muted [overflow-wrap:anywhere]">{search.failed ?? `Nothing mentions “${search.query}”.`}</p>
         ) : null}
         {search && search.total > search.jobs.length ? <p className="px-2 pt-3 text-sm text-muted">These are the newest {search.jobs.length} matches.</p> : null}
-        {ready && !all.length && !typed ? (
+        {folder && !shown.length && !waiting ? (
+          <p className="px-2 pt-5 text-muted">
+            {inside.failed || "No transcripts in here yet. To add one, open the more menu beside it in History and choose Add to folder."}
+          </p>
+        ) : null}
+        {ready && !all.length && !typed && !folderId ? (
           <div className="px-2 pt-5">
             <StateMessage title="Your transcripts will collect here.">
               <Button
@@ -217,7 +313,7 @@ export function Library() {
           </div>
         ) : null}
         {/* The same boxes as a heading and three rows, so nothing moves when they arrive. */}
-        {!ready && !all.length ? (
+        {waiting ? (
           <div aria-hidden>
             <p className={heading}>
               <span className="inline-block h-2.5 w-16 rounded-full bg-fill" />

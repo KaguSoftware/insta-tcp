@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { memo, useState, ViewTransition, type ReactNode, type Ref } from "react";
 import { motion, useReducedMotion, type Variants } from "motion/react";
 import { Icon } from "@/components/icons";
@@ -11,6 +12,7 @@ import { slideCount } from "@/lib/slides";
 import { isSending, set } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { Bar } from "../shared/Bar";
+import { useStore } from "../shared/useStore";
 import { usePrefetch } from "../transcript/cache";
 import type { Action } from "./actions";
 
@@ -53,6 +55,9 @@ export function Cover({ job, original = false }: { job: Job; original?: boolean 
 }
 
 export function Details({ job, gettingModel }: { job: Job; gettingModel: boolean }) {
+  // On the folder's own page its name is already at the top.
+  const inside = usePathname().startsWith("/f/");
+  const folder = useStore((s) => (job.folderId && !inside ? s.folders.find((f) => f.id === job.folderId) : undefined));
   if (isRunning(job)) return <span className="truncate">{stageName(job, gettingModel)}</span>;
   if (job.status === "error") return <span className="text-danger">Failed</span>;
   if (job.status === "cancelled") return <span>Cancelled</span>;
@@ -63,6 +68,14 @@ export function Details({ job, gettingModel }: { job: Job; gettingModel: boolean
       {author ? <span className="truncate">{author}</span> : null}
       {job.slides ? <span className="shrink-0">{slideCount(job.slides)}</span> : null}
       {job.duration !== null ? <span className="shrink-0">{clock(job.duration)}</span> : null}
+      {folder ? (
+        <span className="flex min-w-0 items-center gap-1">
+          <Icon name="folder" size={14} />
+          <span dir="auto" className="truncate">
+            {folder.name}
+          </span>
+        </span>
+      ) : null}
     </>
   );
 }
@@ -104,12 +117,21 @@ export type EntryProps = {
   onAction: (job: Job, action: Action, from: HTMLElement | null) => void;
 };
 
+/** Opens the folder dialog for a transcript. */
+export const folderItem = (job: Job): MenuItem => ({
+  label: job.folderId ? "Move to folder" : "Add to folder",
+  icon: "folder",
+  opens: true,
+  onSelect: () => set({ folderPanel: { mode: "put", job } }),
+});
+
 /** What can be done with an entry, the same in every view. */
 export function entryMenu(job: Job, act: (action: Action) => () => void): MenuItem[] {
   const failed = job.status === "error" || job.status === "cancelled";
   return [
     ...(job.status === "done" ? [{ label: "Copy text", icon: "copy" as const, onSelect: act("copy") }] : []),
     ...(job.url ? [{ label: "Open original", icon: "link" as const, onSelect: act("open") }] : []),
+    folderItem(job),
     ...(failed ? [{ label: "Retry", icon: "retry" as const, onSelect: act("retry") }] : []),
     ...(isRunning(job) ? [{ label: "Cancel", icon: "stop" as const, onSelect: act("cancel") }] : []),
     "separator",

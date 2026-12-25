@@ -32,14 +32,14 @@ test("a run that restarts on the CPU drops the lines it replaces", () => {
 
 test("a snapshot brings back the lines heard before a reload", () => {
   const live = { jobId: "a", lang: "original", segments: [line(0, "one"), line(1, "two")] };
-  const s = hear(withEvent(initial, "snapshot", { jobs: [job()], model: {}, live }), 2, "three");
+  const s = hear(withEvent(initial, "snapshot", { jobs: [job()], folders: [], model: {}, live }), 2, "three");
   assert.equal(s.live[liveKey("a", "original")].length, 3);
 });
 
 test("a row shown early gives way to the real job, and survives a reconnect", () => {
   const early = job({ id: "sending-1", status: "queued", url: "instagram.com/reel/Ab" });
   const s = { ...initial, jobs: { "sending-1": early } };
-  assert.deepEqual(Object.keys(withEvent(s, "snapshot", { jobs: [], model: {}, live: null }).jobs), ["sending-1"]);
+  assert.deepEqual(Object.keys(withEvent(s, "snapshot", { jobs: [], folders: [], model: {}, live: null }).jobs), ["sending-1"]);
   const real = job({ id: "b", url: "https://www.instagram.com/reel/Ab/" });
   assert.deepEqual(Object.keys(withJob(s, real).jobs), ["b"]);
 });

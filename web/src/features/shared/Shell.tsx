@@ -12,6 +12,7 @@ import { useSystemTheme } from "./Reading";
 import { useUpdates } from "./useUpdates";
 import { useStore } from "./useStore";
 import { api, ApiFailure } from "@/lib/api";
+import { FolderDialog } from "../folders/FolderDialog";
 import { Keys } from "./Keys";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -155,6 +156,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Updates />
         <ShortcutsDialog />
         <PhoneDialog />
+        <FolderDialog />
         <PageScrollbar />
       </ToastProvider>
     </TooltipProvider>

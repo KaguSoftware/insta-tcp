@@ -1,10 +1,16 @@
 // What the server has told us, kept outside React. One event stream feeds it.
-import type { Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang, Update } from "./types";
+import type { Folder, Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang, Update } from "./types";
 
 export interface Model {
   state: ModelState;
   progress: number | null;
 }
+
+/** What the folder dialog is open for. */
+export type FolderPanel =
+  | { mode: "put"; job: Job }
+  | { mode: "new"; parentId: string | null }
+  | { mode: "rename" | "move" | "delete"; folder: Folder };
 
 export interface State {
   /** True once a snapshot has arrived. */
@@ -12,6 +18,9 @@ export interface State {
   /** Set only after the stream has been down for a few seconds. */
   lost: boolean;
   jobs: Readonly<Record<string, Job>>;
+  folders: readonly Folder[];
+  /** Goes up with every snapshot: what was fetched before one may be out of date. */
+  epoch: number;
   /** Deleted here, waiting out the undo window. */
   hidden: ReadonlySet<string>;
   model: Readonly<Record<ModelName, Model>>;
@@ -29,6 +38,7 @@ export interface State {
   drawer: boolean;
   /** Which of the app's own dialogs is open. */
   panel: "shortcuts" | "phone" | null;
+  folderPanel: FolderPanel | null;
   /** Whether phone access can be managed from here: only on the PC itself. */
   remote: "unknown" | "yes" | "no";
   /** Null until known, and always on a phone. */
@@ -41,6 +51,8 @@ export const initial: State = {
   ready: false,
   lost: false,
   jobs: {},
+  folders: [],
+  epoch: 0,
   hidden: new Set(),
   model: { transcribe: unknown, translate: unknown },
   live: {},
@@ -50,6 +62,7 @@ export const initial: State = {
   query: "",
   drawer: false,
   panel: null,
+  folderPanel: null,
   remote: "unknown",
   update: null,
 };
@@ -130,11 +143,13 @@ export function withJob(s: State, job: Job): State {
 export function withEvent<K extends keyof ServerEvents>(s: State, name: K, data: ServerEvents[K]): State {
   switch (name) {
     case "snapshot": {
-      const { jobs, model, live } = data as ServerEvents["snapshot"];
+      const { jobs, folders, model, live } = data as ServerEvents["snapshot"];
       return {
         ...s,
         ready: true,
         lost: false,
+        folders,
+        epoch: s.epoch + 1,
         // What is still on its way out stays on screen through a reconnect.
         jobs: Object.fromEntries([...Object.values(s.jobs).filter(isSending), ...jobs].map((job) => [job.id, job])),
         model: {
@@ -162,6 +177,13 @@ export function withEvent<K extends keyof ServerEvents>(s: State, name: K, data:
         jobs: without(s.jobs, id),
         live: without(s.live, liveKey(id, "original"), liveKey(id, "english")),
       };
+    }
+    case "folders": {
+      const { folders, moved } = data as ServerEvents["folders"];
+      const jobs = moved
+        ? Object.fromEntries(Object.entries(s.jobs).map(([id, job]) => [id, job.folderId === moved.from ? { ...job, folderId: moved.to } : job]))
+        : s.jobs;
+      return { ...s, folders, jobs };
     }
     case "model": {
       const { name: which, state: value, progress } = data as ServerEvents["model"];
@@ -218,7 +240,7 @@ let lostTimer: ReturnType<typeof setTimeout> | undefined;
 let opened = false;
 let started: number | null = null;
 
-const EVENTS = ["snapshot", "job", "segment", "removed", "model"] as const;
+const EVENTS = ["snapshot", "job", "segment", "removed", "folders", "model"] as const;
 
 function connect() {
   if (source || typeof EventSource === "undefined") return;

@@ -1,4 +1,4 @@
-import type { ApiError, CreateResult, Job, JobList, Stats, Transcript, TranscriptLang, Update } from "./types";
+import type { ApiError, CreateResult, Folder, Job, JobList, Stats, Transcript, TranscriptLang, Update } from "./types";
 
 export class ApiFailure extends Error {
   readonly error: ApiError;
@@ -37,6 +37,9 @@ const post = <T>(path: string, body?: unknown) =>
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
 
+const send = <T>(method: string, path: string, body: unknown) =>
+  request<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 const job = (id: string) => `/jobs/${encodeURIComponent(id)}`;
 
 /** Phone access (CONTRACT.md). Managed from the PC only: a phone gets 403. */
@@ -74,6 +77,12 @@ export const api = {
     if (q) query.set("q", q);
     return request<JobList>(`/jobs?${query}`, { signal });
   },
+  /** What is directly in a folder, a large page at a time. */
+  listFolder: (id: string, offset: number, signal?: AbortSignal) => request<JobList>(`/jobs?limit=200&offset=${offset}&folder=${encodeURIComponent(id)}`, { signal }),
+  putInFolder: (id: string, folderId: string | null) => send<Job>("PUT", `${job(id)}/folder`, { folderId }),
+  createFolder: (name: string, parentId: string | null) => send<Folder>("POST", "/folders", { name, parentId }),
+  changeFolder: (id: string, change: Partial<Pick<Folder, "name" | "parentId">>) => send<Folder>("PATCH", `/folders/${encodeURIComponent(id)}`, change),
+  removeFolder: (id: string) => request<void>(`/folders/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** A post already in the library is not fetched twice, unless `again`. */
   create: (urls: string[], again?: boolean) => post<CreateResult>("/jobs", { urls, again }),
   upload(files: File[]) {

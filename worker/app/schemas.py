@@ -1,8 +1,8 @@
 """The JSON shapes in CONTRACT.md. Python names are snake_case, the wire is camelCase."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 JobStatus = Literal[
@@ -39,6 +39,7 @@ class Job(Wire):
     has_thumbnail: bool = False
     has_audio: bool = False
     media_key: str = "0"
+    folder_id: str | None = None
     language: str | None = None
     device: Literal["cuda", "cpu"] | None = None
     translation: Translation = "none"
@@ -88,6 +89,39 @@ class Created(Wire):
 class JobList(Wire):
     jobs: list[Job]
     total: int
+
+
+def tidy(value: object) -> object:
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+FolderName = Annotated[str, BeforeValidator(tidy), Field(min_length=1, max_length=60)]
+
+
+class Folder(Wire):
+    id: str
+    name: str
+    parent_id: str | None = None
+
+
+class FolderList(Wire):
+    folders: list[Folder]
+
+
+class CreateFolder(Wire):
+    name: FolderName
+    parent_id: str | None = None
+
+
+class ChangeFolder(Wire):
+    """Only what is sent changes: a parent of null means the top level."""
+
+    name: FolderName | None = None
+    parent_id: str | None = None
+
+
+class PutInFolder(Wire):
+    folder_id: str | None
 
 
 class Stats(Wire):

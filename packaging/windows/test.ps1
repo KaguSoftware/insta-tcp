@@ -437,11 +437,17 @@ try {
         Remove-Item -Recurse -Force -LiteralPath $slides
     }
 
+    $software = (Api '/api/folders' 'POST' "{ name: 'Software' }").id
+    $front = (Api '/api/folders' 'POST' "{ name: 'Front end', parentId: '$software' }").id
+    Check 'a transcript goes into a subfolder' ((Api "/api/jobs/$id/folder" 'PUT' "{ folderId: '$front' }").folderId -eq $front)
+    Check 'the sidebar shows both folders' ([bool](Wait-Until 10 { Page "['Software', 'Front end'].every((name) => document.querySelector('.side-full').textContent.includes(name))" }))
+
     Write-Host '== quit, then open again'
     $null = Page 'window.insa.setSettings({ closeToTray: false })'
     Check 'quitting leaves no process' (Close-App)
     Check 'app starts again' (Start-App)
     Check 'transcript still there' ((Get-Total) -eq 1)
+    Check 'and still in its folder' ((Api "/api/jobs/$id").folderId -eq $front)
     Stop-App
 
     Write-Host '== a pin from an older version still starts the app'

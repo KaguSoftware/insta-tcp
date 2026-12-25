@@ -4,9 +4,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Icon, type IconName } from "@/components/icons";
-import { Button, IconButton, SearchField, Tooltip } from "@/components/ui";
+import { Button, IconButton, ScrollArea, SearchField, Tooltip } from "@/components/ui";
 import { Sheet } from "@/components/ui/Sheet";
 import { getState, set } from "@/lib/store";
+import { FolderList } from "../folders/FolderList";
 import { useEscapeClears } from "../library/Library";
 import { CatHead } from "./CatHead";
 import { goNew, goSearch, HISTORY, HOME, NEW, setRail, SIDE_SEARCH } from "./nav";
@@ -166,7 +167,10 @@ export function Sidebar() {
           <SideSearch />
         </div>
         <Pages />
-        <div className="mt-auto px-3 py-2">
+        <ScrollArea className="mt-3 flex-1" scrollerProps={{ tabIndex: -1 }}>
+          <FolderList />
+        </ScrollArea>
+        <div className="px-3 py-2">
           <Restart />
         </div>
         <Foot />
@@ -186,6 +190,13 @@ export function Sidebar() {
         />
         <IconButton icon="search" label="Search" tooltipSide="right" shortcut={keys("search")} onClick={() => goSearch(path, router.push)} />
         <Pages compact />
+        <IconButton
+          icon="folder"
+          label="Folders"
+          tooltipSide="right"
+          className={path.startsWith("/f/") ? "bg-fill" : ""}
+          onClick={() => setRail(false)}
+        />
         <div className="mt-auto flex flex-col items-center gap-1">
           <Restart compact />
           <Foot compact />
@@ -229,7 +240,10 @@ export function TopBar() {
       </header>
       <Sheet side="left" flush title="Menu" open={open} onOpenChange={(drawer) => set({ drawer })}>
         <Pages />
-        <div className="mt-auto px-3 py-2">
+        <ScrollArea className="mt-3 flex-1" scrollerProps={{ tabIndex: -1 }}>
+          <FolderList />
+        </ScrollArea>
+        <div className="px-3 py-2">
           <Restart />
         </div>
         <Foot />

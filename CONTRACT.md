@@ -24,6 +24,7 @@ interface Job {
   hasThumbnail: boolean;
   hasAudio: boolean;          // audio kept on disk and playable
   mediaKey: string;           // changes whenever the job's files do; used as ?v= on pictures
+  folderId: string | null;    // the folder it is in; at most one
   language: string | null;    // ISO 639-1 code detected by Whisper
   device: "cuda" | "cpu" | null;
   translation: "none" | "queued" | "running" | "done" | "error"; // "none" also when language is "en"
@@ -35,6 +36,7 @@ interface Job {
 
 interface Word { start: number; end: number; text: string }
 interface Segment { id: number; start: number; end: number; text: string; words: Word[] } // words is [] for translations
+interface Folder { id: string; name: string; parentId: string | null } // null at the top level
 interface Transcript { jobId: string; language: string | null; original: Segment[]; english: Segment[] | null }
 interface ApiError { code: ErrorCode; message: string; hint: string }
 ```
@@ -48,7 +50,7 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 | Method and path | Body | Success |
 |---|---|---|
 | `GET /api/health` | | `{ ok, version, ytDlpVersion, model: { transcribe: ModelState, translate: ModelState } }` |
-| `GET /api/jobs?q=&limit=50&offset=0` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, caption, author, title |
+| `GET /api/jobs?q=&limit=50&offset=0&folder=` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, caption, author, title; `folder` keeps to what is directly in that folder; `limit` is at most 200 |
 | `POST /api/jobs` | `{ urls: string[], again?: boolean }` (1 to 50) | 201 `{ created: Job[], existing: Job[], rejected: { url, error: ApiError }[] }` |
 | `POST /api/jobs/upload` | multipart, field `files` (repeatable) | 201, same shape; `existing` is always empty and `rejected[].url` is the file name |
 | `GET /api/jobs/{id}` | | `Job` |
@@ -62,6 +64,11 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 | `GET /api/jobs/{id}/thumbnail?v=&size=small` | | image, or 404. `size=small` is a copy at most 480px wide, made on first use; the original when that fails |
 | `GET /api/jobs/{id}/slides/{n}?v=` | | slide `n` (from 1) as a JPEG, or 404 |
 | `GET /api/jobs/{id}/export?format=txt\|srt\|zip&lang=original\|english&timestamps=0\|1` | | attachment; `timestamps` applies to txt. Slides: `txt` and `zip` (`slide-01.jpg`, ..., and `text.txt`), `srt` is a 400. `zip` is a 400 for anything else |
+| `PUT /api/jobs/{id}/folder` | `{ folderId: string or null }` | `Job`; null takes it out of its folder |
+| `GET /api/folders` | | `{ folders: Folder[] }`, by name |
+| `POST /api/folders` | `{ name, parentId?: string or null }` | 201 `Folder` |
+| `PATCH /api/folders/{id}` | `{ name?, parentId? }` | `Folder`; only what is sent changes, `parentId: null` moves it to the top level |
+| `DELETE /api/folders/{id}` | | 204; what was inside moves to the folder around it |
 | `GET /api/stats` | | `Stats`, see below |
 | `GET /api/events` | | SSE stream |
 
@@ -72,6 +79,8 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 Errors return `{ error: ApiError }` with a 4xx or 5xx status.
 
 A URL whose post is already in the library, and is finished or still being worked on, does not create a job: the newest such job (the first one, when the post became several) comes back in `existing`, in the order asked. With `again: true` it always creates a new job. Failed, cancelled and deleted jobs do not count, and a `/share/` link is only recognised by the same address, because where it leads is not known until it is fetched. A link written twice in one request is created once and comes back in both lists. A post starts as one job. Its pictures become one slides job and each video with sound a job of its own. When that makes several, the slides come first, the first keeps the id and siblings are added, which arrive as `job` events. In a post that also has pictures, a video without sound counts as a picture: its cover.
+
+**Folders.** Folders hold transcripts and other folders, at most 5 levels deep. A name has 1 to 60 characters, spaces tidied, and two folders in the same place cannot share one, whatever their case. Breaking a rule is a 400 or 409 `bad_request` whose `message` says which. Deleting a folder never deletes a transcript or a subfolder: they move up one level, so there the same name may appear twice. When a post becomes several jobs, they all go in the folder of the first.
 
 ## Caching
 
@@ -89,10 +98,11 @@ Each message is `event: <name>` plus a JSON `data:` line.
 
 | Event | Data |
 |---|---|
-| `snapshot` | `{ jobs: Job[], model, live: { jobId, lang, segments: Segment[] } \| null }`, sent first on every connection: active jobs plus the 50 newest, and the lines heard so far in the running job |
+| `snapshot` | `{ jobs: Job[], folders: Folder[], model, live: { jobId, lang, segments: Segment[] } \| null }`, sent first on every connection: active jobs plus the 50 newest, and the lines heard so far in the running job |
 | `job` | `Job`, on every change; progress limited to about 5 per second per job |
 | `segment` | `{ jobId, lang: "original" \| "english", segment: Segment }`, live as each line is recognised. Ids rise by one; a lower id than the last means the run started over, so drop that line and all after it |
 | `removed` | `{ id }` |
+| `folders` | `{ folders: Folder[], moved: { from, to } \| null }`, all of them, on every change. `moved` comes with a deleted folder: jobs in `from` are now in `to`, and get no event of their own |
 | `model` | `{ name: "transcribe" \| "translate", state: ModelState, progress: number \| null }` |
 
 A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot`.
@@ -212,7 +222,7 @@ A cancelled call raises `app.errors.Cancelled`.
 
 ## Storage
 
-`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
+`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `folders` (`id, name, parent_id`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
 
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
 

@@ -40,7 +40,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     thumbnail_file TEXT,
     slides INTEGER,
     media_key TEXT NOT NULL DEFAULT '0',
-    search_row INTEGER
+    search_row INTEGER,
+    folder_id TEXT
+);
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    parent_id TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
     job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
@@ -75,6 +81,7 @@ CREATE INDEX IF NOT EXISTS jobs_live ON jobs (created_at DESC, item_index)
 CREATE INDEX IF NOT EXISTS jobs_totals
     ON jobs (status, translation, created_at, duration, deleted_at) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_active ON jobs (queued_at) WHERE {ACTIVE};
+CREATE INDEX IF NOT EXISTS jobs_folder ON jobs (folder_id) WHERE folder_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_deleted ON jobs (deleted_at) WHERE deleted_at IS NOT NULL;
 """
 
@@ -84,6 +91,7 @@ ADDED_COLUMNS = {
     "slides": "INTEGER",
     "media_key": "TEXT NOT NULL DEFAULT '0'",
     "search_row": "INTEGER",  # where the job is in the search table
+    "folder_id": "TEXT",
 }
 
 # Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
@@ -254,8 +262,13 @@ class Database:
         )
         return to_job(rows[0]) if rows else None
 
-    def list_jobs(self, q: str, limit: int, offset: int) -> tuple[list[Job], int]:
+    def list_jobs(
+        self, q: str, limit: int, offset: int, folder: str | None = None
+    ) -> tuple[list[Job], int]:
         where, args = "deleted_at IS NULL", []
+        if folder is not None:
+            where += " AND folder_id = ?"
+            args.append(folder)
         if q.strip():
             query = match_query(q)
             if query is None:

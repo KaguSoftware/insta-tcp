@@ -18,6 +18,7 @@ from pathlib import Path
 from app.db import ACTIVE, Database, now, to_job
 from app.errors import AppError, Cancelled
 from app.events import Hub
+from app.folders import Folders
 from app.schemas import Job, Segment
 
 log = logging.getLogger("insa.queue")
@@ -164,6 +165,7 @@ class Queue:
         self.media = media
         self.purge_after = purge_after
         self.lock = threading.RLock()
+        self.folders = Folders(db, hub, self.lock)
         self.running: Token | None = None
         self.live: dict | None = None  # lines of the running job, for late subscribers
         self._wake = threading.Event()
@@ -305,7 +307,13 @@ class Queue:
 
     def snapshot(self) -> dict:
         jobs = [job.model_dump(by_alias=True) for job in self.db.snapshot_jobs()]
-        return {"jobs": jobs, "model": self.model_states(), "live": self.live}
+        folders = [folder.model_dump(by_alias=True) for folder in self.folders.all()]
+        return {
+            "jobs": jobs,
+            "folders": folders,
+            "model": self.model_states(),
+            "live": self.live,
+        }
 
     # Actions
 
@@ -389,6 +397,14 @@ class Queue:
     def _queue_translation(self, job_id: str) -> None:
         self.db.update(job_id, translation="queued", translation_progress=None, error=None,
                        attempts=0, queued_at=now())  # fmt: skip
+
+    def put_in_folder(self, job_id: str, folder_id: str | None) -> Job:
+        with self.lock:
+            self.require(job_id)
+            if folder_id is not None:
+                self.folders.require(folder_id)
+            self.folders.put(job_id, folder_id)
+            return self.publish(job_id)
 
     def delete(self, job_id: str) -> None:
         with self.lock:
@@ -610,6 +626,7 @@ class Queue:
                     id=sibling, kind=row["kind"], url=row["url"], status="queued",
                     item_index=item.index, item_count=item.count,
                     created_at=row["created_at"], queued_at=row["queued_at"],
+                    folder_id=self.db.row(job_id)["folder_id"],
                     **self._media_fields(sibling, item),
                 )  # fmt: skip
                 added.append(sibling)

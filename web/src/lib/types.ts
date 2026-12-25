@@ -57,6 +57,8 @@ export interface Job {
   hasAudio: boolean;
   /** Changes whenever the job's files do. Goes on picture addresses as `v`. */
   mediaKey: string;
+  /** The folder it is in; at most one. */
+  folderId: string | null;
   language: string | null;
   device: "cuda" | "cpu" | null;
   translation: TranslationStatus;
@@ -64,6 +66,14 @@ export interface Job {
   error: ApiError | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Holds transcripts and other folders. */
+export interface Folder {
+  id: string;
+  name: string;
+  /** Null at the top level. */
+  parentId: string | null;
 }
 
 export interface Word {
@@ -156,11 +166,14 @@ export interface Health {
 export interface ServerEvents {
   snapshot: {
     jobs: Job[];
+    folders: Folder[];
     model: ModelStates;
     live: { jobId: string; lang: TranscriptLang; segments: Segment[] } | null;
   };
   job: Job;
   segment: { jobId: string; lang: TranscriptLang; segment: Segment };
   removed: { id: string };
+  /** `moved` comes with a deleted folder: what was in `from` is now in `to`. */
+  folders: { folders: Folder[]; moved: { from: string; to: string | null } | null };
   model: { name: ModelName; state: ModelState; progress: number | null };
 }
