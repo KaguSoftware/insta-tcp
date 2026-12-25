@@ -1,6 +1,6 @@
 # Installs, runs, updates and uninstalls a built installer in a throwaway folder.
 # The app's own update is tried too, with releases served from this computer, and so is
-# the update from 0.1.2, the last version that ran in a browser.
+# the update from 0.1.2, the last version that ran in a browser, and from 0.3.0.
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\test.ps1
 # PATH is cut down to Windows itself, so nothing installed on this computer can help. Only
 # the test itself uses node, to serve releases and to reach the app's page.
@@ -703,6 +703,60 @@ createServer((request, response) => {
         Stop-App
         Uninstall $install $key $startMenu '-RemoveData'
         Check 'uninstalled' (-not (Test-Path -LiteralPath $install))
+    }
+
+    # --- and the last version before highlights, notes and on-screen text ------------------
+    Write-Host '== update from the published 0.3.0'
+    if ($env:INSA_TEST_BOUNDS) {
+        Write-Host '  SKIPPED: the published setup window opens on the main screen.'
+    } else {
+        $last = Join-Path $Root 'published-0.3.0\insa-url-windows.exe'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $last) | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $from = 'https://github.com/KaguSoftware/insta-tcp/releases/download/v0.3.0/insa-url-windows.exe'
+        Invoke-WebRequest -Uri $from -OutFile $last -UseBasicParsing
+        Invoke-WebRequest -Uri "$from.sha256" -OutFile "$last.sha256" -UseBasicParsing
+        Check 'downloaded, checksum right' ((Get-Content -Raw "$last.sha256").StartsWith((Get-FileHash $last).Hash.ToLower()))
+        $install = Join-Path $Root 'old install'
+        $startMenu = Join-Path $Root 'startmenu-old'
+        $key = 'insa-url-test-old'
+        New-Item -ItemType Directory -Force -Path $install | Out-Null
+        Set-Content -LiteralPath "$install\.insa-url-install" -Value 'insa-url' -Encoding Ascii
+        @{ registryName = $key; startMenu = $startMenu; nvidia = 'no' } | ConvertTo-Json |
+            Set-Content -LiteralPath "$install\install.json" -Encoding UTF8
+        if ($Cache -and (Test-Path -LiteralPath "$Cache\models")) {
+            Copy-Item -LiteralPath "$Cache\models" -Destination "$install\models" -Recurse
+        }
+        $env:INSA_UPDATE_SOURCE = $source
+        Publish $setupFile
+        Check '0.3.0 installs' ((Invoke-Update $last $install) -eq 0)
+        $null = Wait-Until 90 { Get-Window }
+        Stop-App
+        Check 'it starts' (Start-App)
+        $id = Send-Clip $clip
+        $job = Wait-Until 1800 { $now = Api "/api/jobs/$id"; if ($now.status -eq 'done' -or $now.status -eq 'error') { $now } }
+        Check "it transcribes ($($job.status))" ($job.status -eq 'done')
+        $text = (Api "/api/jobs/$id/transcript").original.text -join ' '
+        $parent = (Api '/api/folders' 'POST' "{ name: 'Software' }").id
+        $child = (Api '/api/folders' 'POST' "{ name: 'Front end', parentId: '$parent' }").id
+        $null = Api "/api/jobs/$id/folder" 'PUT' "{ folderId: '$child' }"
+        $update = Get-Update
+        Check "it is offered this version ($($update.version) to $($update.latest), $($update.state)) $($update.error.message)" ($update.version -eq '0.3.0' -and $update.state -eq 'ready')
+        Check 'the new version opens by itself' (Update-App)
+        Stop-App
+        Remove-Item Env:INSA_UPDATE_SOURCE
+        Check 'starts' (Start-App)
+        $update = Api '/api/update'
+        Check "now $($update.version), no error" ($update.version -eq $version -and -not $update.error)
+        Check 'transcript kept, word for word' (((Api "/api/jobs/$id/transcript").original.text -join ' ') -eq $text)
+        Check 'and in its folder' ((Api "/api/jobs/$id").folderId -eq $child)
+        $folders = @((Api '/api/folders').folders)
+        Check 'folders kept' ($folders.Count -eq 2 -and ($folders | Where-Object { $_.id -eq $child }).parentId -eq $parent)
+        $null = Api '/api/jobs/batch' 'POST' "{ ids: ['$id'], action: 'used', used: true }"
+        Check 'the old transcript can be marked as used' ([bool](Api "/api/jobs/$id").usedAt)
+        Stop-App
+        Uninstall $install $key $startMenu '-RemoveData'
+        Check 'uninstalled again' (-not (Test-Path -LiteralPath $install))
     }
 } finally {
     Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |

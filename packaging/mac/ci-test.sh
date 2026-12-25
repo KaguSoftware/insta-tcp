@@ -398,4 +398,35 @@ step "Remove everything"
 [ ! -e "$support" ] && [ ! -e "$shared_app" ] || fail "Something was left behind."
 nothing_running
 
+step "Update the published 0.3.0, with folders, from inside the app"
+curl -sfL --retry 3 -o "$scratch/install-030.sh" \
+  "https://github.com/KaguSoftware/insta-tcp/releases/download/v0.3.0/install.sh" || fail "The installer of 0.3.0 could not be fetched."
+/bin/bash <"$scratch/install-030.sh" || fail "Installing 0.3.0 failed."
+[ "$(version_of "$app")" = "0.3.0" ] || fail "0.3.0 is not in place."
+restore_model
+export INSA_UPDATE_SOURCE="$source" INSA_RELEASE_URL="file://$release"
+start
+job="$(transcribe_page)"
+spoken="$(get "/api/jobs/$job/transcript" | text_of)"
+folder="$(page "(async () => {
+  const send = (path, method, body) => fetch(path, { method, headers: { 'X-Insa': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const parent = await send('/api/folders', 'POST', { name: 'Software' });
+  const child = await send('/api/folders', 'POST', { name: 'Front end', parentId: parent.id });
+  await send('/api/jobs/$job/folder', 'PUT', { folderId: child.id });
+  return child.id;
+})()" | jq -er .)" || fail "0.3.0 did not make the folders."
+install_from_app
+renewed() { [ "$(version_of "$app")" = "$version" ] && [ ! -e "$support/.installing" ]; }
+until_true 900 "The update from 0.3.0 did not finish." renewed
+unset INSA_UPDATE_SOURCE INSA_RELEASE_URL
+nothing_running
+signed "$app"
+start
+[ "$(get "/api/jobs/$job/transcript" | text_of)" = "$spoken" ] || fail "The transcript of 0.3.0 did not survive."
+[ "$(get "/api/jobs/$job" | jq -r .folderId)" = "$folder" ] || fail "The transcript left its folder."
+get /api/folders | jq -e '.folders | length == 2' >/dev/null || fail "The folders of 0.3.0 did not survive."
+quit
+/bin/bash "$support/uninstall.sh" --delete-data
+nothing_running
+
 printf '\nThe macOS install works.\n'
