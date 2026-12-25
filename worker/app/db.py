@@ -41,7 +41,26 @@ CREATE TABLE IF NOT EXISTS jobs (
     slides INTEGER,
     media_key TEXT NOT NULL DEFAULT '0',
     search_row INTEGER,
-    folder_id TEXT
+    folder_id TEXT,
+    pinned_at TEXT,
+    used_at TEXT,
+    note TEXT,
+    screen TEXT NOT NULL DEFAULT 'none',
+    screen_progress REAL,
+    screen_error TEXT,
+    source_id TEXT
+);
+CREATE TABLE IF NOT EXISTS highlights (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    lang TEXT NOT NULL,
+    segment INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    end_segment INTEGER NOT NULL,
+    "end" INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS folders (
     id TEXT PRIMARY KEY,
@@ -63,25 +82,28 @@ CREATE TABLE IF NOT EXISTS segments (
 # The prefix indexes keep a search of one or two letters from walking the whole vocabulary.
 SEARCH_TABLE = """
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (
-    job_id UNINDEXED, title, author, caption, text,
+    job_id UNINDEXED, title, author, caption, text, note,
     tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2'
 )
 """
 
-ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running'))"
+ACTIVE = "(status IN ('queued', 'downloading', 'transcribing') OR translation IN ('queued', 'running') OR screen IN ('queued', 'running'))"
 NEWEST = "ORDER BY created_at DESC, item_index ASC, rowid DESC"
 
 # Made after the columns, which an older database may still lack.
 INDEXES = f"""
 DROP INDEX IF EXISTS jobs_newest;
+DROP INDEX IF EXISTS jobs_totals;
+DROP INDEX IF EXISTS jobs_active;
 CREATE INDEX IF NOT EXISTS jobs_url ON jobs (url);
 CREATE INDEX IF NOT EXISTS jobs_live ON jobs (created_at DESC, item_index)
     WHERE deleted_at IS NULL;
 -- Holds everything stats() reads. deleted_at is last, or SQLite picks this for every list.
-CREATE INDEX IF NOT EXISTS jobs_totals
-    ON jobs (status, translation, created_at, duration, deleted_at) WHERE deleted_at IS NULL;
-CREATE INDEX IF NOT EXISTS jobs_active ON jobs (queued_at) WHERE {ACTIVE};
+CREATE INDEX IF NOT EXISTS jobs_sums
+    ON jobs (status, translation, screen, created_at, duration, deleted_at) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_busy ON jobs (queued_at) WHERE {ACTIVE};
 CREATE INDEX IF NOT EXISTS jobs_folder ON jobs (folder_id) WHERE folder_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS highlights_job ON highlights (job_id);
 CREATE INDEX IF NOT EXISTS jobs_deleted ON jobs (deleted_at) WHERE deleted_at IS NOT NULL;
 """
 
@@ -92,6 +114,13 @@ ADDED_COLUMNS = {
     "media_key": "TEXT NOT NULL DEFAULT '0'",
     "search_row": "INTEGER",  # where the job is in the search table
     "folder_id": "TEXT",
+    "pinned_at": "TEXT",
+    "used_at": "TEXT",
+    "note": "TEXT",
+    "screen": "TEXT NOT NULL DEFAULT 'none'",
+    "screen_progress": "REAL",
+    "screen_error": "TEXT",
+    "source_id": "TEXT",  # what the site calls the video this job was made from
 }
 
 # Dotless i is a separate letter, not an accented one, so the tokenizer keeps it apart
@@ -104,7 +133,7 @@ _LETTERS = str.maketrans(
 )
 ZWNJ = "\u200c"
 # Bump when the search table or its text changes; open() then rebuilds it.
-SEARCH_VERSION = 2
+SEARCH_VERSION = 3
 
 
 def now(ago: timedelta = timedelta()) -> str:
@@ -143,7 +172,8 @@ def match_query(q: str) -> str | None:
 
 def to_job(row: sqlite3.Row) -> Job:
     data = dict(row)
-    data["error"] = json.loads(data["error"]) if data["error"] else None
+    for name in ("error", "screen_error"):
+        data[name] = json.loads(data[name]) if data[name] else None
     data["has_audio"] = bool(data["audio_file"])
     data["has_thumbnail"] = bool(data["thumbnail_file"])
     return Job.model_validate(data, by_name=True)
@@ -231,8 +261,9 @@ class Database:
             self.reindex(str(row["id"]))
 
     def update(self, job_id: str, **fields: object) -> None:
-        if isinstance(fields.get("error"), dict):
-            fields["error"] = json.dumps(fields["error"])
+        for name in ("error", "screen_error"):
+            if isinstance(fields.get(name), dict):
+                fields[name] = json.dumps(fields[name])
         fields["updated_at"] = now()
         sets = ", ".join(f"{name} = ?" for name in fields)
         with self.tx() as conn:
@@ -291,7 +322,7 @@ class Database:
             "total(duration) FILTER (WHERE status = 'done') AS seconds, "
             "count(*) FILTER (WHERE status = 'done' AND created_at >= ?) AS last_week, "
             f"count(*) FILTER (WHERE {ACTIVE}) AS running "
-            "FROM jobs INDEXED BY jobs_totals WHERE deleted_at IS NULL",
+            "FROM jobs INDEXED BY jobs_sums WHERE deleted_at IS NULL",
             [now(timedelta(days=7))],
         ).fetchone()
         return Stats.model_validate(dict(row), by_name=True)
@@ -355,9 +386,9 @@ class Database:
                 [job_id],
             )
             added = conn.execute(
-                "INSERT INTO search VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO search VALUES (?, ?, ?, ?, ?, ?)",
                 [job_id, index_text(job["title"]), index_text(job["author"]), index_text(job["caption"]),
-                 index_text("\n".join(line["text"] for line in lines))],
+                 index_text("\n".join(line["text"] for line in lines)), index_text(job["note"])],
             )  # fmt: skip
             conn.execute(
                 "UPDATE jobs SET search_row = ? WHERE id = ?", [added.lastrowid, job_id]

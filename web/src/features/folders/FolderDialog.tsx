@@ -84,7 +84,7 @@ function NameForm({ label, start = "", action, focus = false, onSubmit }: { labe
 }
 
 /** Every folder as a button, the current place ticked. */
-function Places({ none, without, current, onChoose }: { none: string; without?: string; current: string | null; onChoose: (folder: Folder | null) => Promise<void> }) {
+function Places({ none, without, current, onChoose }: { none: string; without?: string; current: string | null | undefined; onChoose: (folder: Folder | null) => Promise<void> }) {
   const folders = useStore((s) => s.folders);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,10 +142,13 @@ function Content({ panel }: { panel: FolderPanel }) {
 
   switch (panel.mode) {
     case "put": {
-      const { job } = panel;
+      const { jobs, onDone } = panel;
+      const [job] = jobs;
       const put = async (folder: Folder | null) => {
-        upsert(await api.putInFolder(job.id, folder?.id ?? null));
+        if (jobs.length === 1) upsert(await api.putInFolder(job.id, folder?.id ?? null));
+        else upsert(...(await api.batch(jobs.map((j) => j.id), { action: "folder", folderId: folder?.id ?? null })).jobs);
         close();
+        onDone?.();
         toast({ title: folder ? `Added to ${quoted(folder)}` : "Taken out of its folder" });
         // It may have left the page it was on, and focus with it.
         setTimeout(() => {
@@ -154,7 +157,7 @@ function Content({ panel }: { panel: FolderPanel }) {
       };
       return (
         <div className="pb-2">
-          <Places none="No folder" current={job.folderId} onChoose={put} />
+          <Places none="No folder" current={jobs.every((j) => j.folderId === job.folderId) ? job.folderId : undefined} onChoose={put} />
           <div className="mt-1 border-t border-line pt-4">
             <NameForm label="Or in a new folder" action="Create and add" onSubmit={async (name) => put(await api.createFolder(name, null))} />
           </div>
@@ -228,7 +231,13 @@ function Content({ panel }: { panel: FolderPanel }) {
 
 function words(panel: FolderPanel, folders: readonly Folder[]): { title: string; description?: string } {
   const named = (id: string | null) => folders.find((f) => f.id === id);
-  if (panel.mode === "put") return { title: panel.job.folderId ? "Move to a folder" : "Add to a folder", description: jobName(panel.job) };
+  if (panel.mode === "put") {
+    const { jobs } = panel;
+    return {
+      title: jobs.some((job) => job.folderId) ? "Move to a folder" : "Add to a folder",
+      description: jobs.length === 1 ? jobName(jobs[0]) : `${jobs.length} transcripts`,
+    };
+  }
   if (panel.mode === "new") {
     const parent = named(panel.parentId);
     return { title: parent ? `New folder in ${quoted(parent)}` : "New folder" };

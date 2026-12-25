@@ -1,5 +1,5 @@
 // What the server has told us, kept outside React. One event stream feeds it.
-import type { Folder, Job, ModelName, ModelState, Segment, ServerEvents, TranscriptLang, Update } from "./types";
+import type { Folder, Job, ModelName, ModelState, Segment, ServerEvents, TextLang, Update } from "./types";
 
 export interface Model {
   state: ModelState;
@@ -8,7 +8,7 @@ export interface Model {
 
 /** What the folder dialog is open for. */
 export type FolderPanel =
-  | { mode: "put"; job: Job }
+  | { mode: "put"; jobs: Job[]; onDone?: () => void }
   | { mode: "new"; parentId: string | null }
   | { mode: "rename" | "move" | "delete"; folder: Folder };
 
@@ -21,6 +21,8 @@ export interface State {
   folders: readonly Folder[];
   /** Goes up with every snapshot: what was fetched before one may be out of date. */
   epoch: number;
+  /** Goes up for a job whenever its highlights change. */
+  highlights: Readonly<Record<string, number>>;
   /** Deleted here, waiting out the undo window. */
   hidden: ReadonlySet<string>;
   model: Readonly<Record<ModelName, Model>>;
@@ -53,6 +55,7 @@ export const initial: State = {
   jobs: {},
   folders: [],
   epoch: 0,
+  highlights: {},
   hidden: new Set(),
   model: { transcribe: unknown, translate: unknown },
   live: {},
@@ -105,12 +108,15 @@ export function subscribe(listener: () => void) {
 export const SENDING = "sending-";
 export const isSending = (job: Job) => job.id.startsWith(SENDING);
 
-/** What names a post, however its address was written. Null for anything else. */
+const INSTAGRAM = /instagram\.com\/(?:[\w.]+\/)?(?:reels?|p|tv)\/([\w-]+)/i;
+const YOUTUBE = /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:shorts\/|live\/|embed\/|watch\?(?:[^#\s]*&)?v=))([\w-]{11})(?![\w-])/i;
+
+/** What names a post or video, however its address was written. Null for anything else. */
 export function shortcode(url: string | null): string | null {
-  return url?.match(/instagram\.com\/(?:[\w.]+\/)?(?:reels?|p|tv)\/([\w-]+)/i)?.[1] ?? null;
+  return url?.match(INSTAGRAM)?.[1] ?? url?.match(YOUTUBE)?.[1] ?? null;
 }
 
-export const liveKey = (jobId: string, lang: TranscriptLang) => `${jobId}:${lang}`;
+export const liveKey = (jobId: string, lang: TextLang) => `${jobId}:${lang}`;
 
 function without<T>(record: Readonly<Record<string, T>>, ...keys: string[]) {
   if (!keys.some((key) => key in record)) return record;
@@ -126,10 +132,11 @@ export function withJob(s: State, job: Job): State {
   let live = s.live;
   // A run that starts over, or a translation asked for again, is heard afresh.
   if (job.status === "queued" || (job.status === "downloading" && old?.status !== "downloading")) {
-    live = without(live, liveKey(job.id, "original"), liveKey(job.id, "english"));
+    live = without(live, liveKey(job.id, "original"), liveKey(job.id, "english"), liveKey(job.id, "screen"));
   } else if (job.translation === "queued" && old?.translation !== "queued") {
     live = without(live, liveKey(job.id, "english"));
   }
+  if (job.screen === "queued" && old?.screen !== "queued") live = without(live, liveKey(job.id, "screen"));
   let jobs = s.jobs;
   // The real job can arrive on the stream before the request returns.
   if (!old) {
@@ -175,8 +182,12 @@ export function withEvent<K extends keyof ServerEvents>(s: State, name: K, data:
       return {
         ...s,
         jobs: without(s.jobs, id),
-        live: without(s.live, liveKey(id, "original"), liveKey(id, "english")),
+        live: without(s.live, liveKey(id, "original"), liveKey(id, "english"), liveKey(id, "screen")),
       };
+    }
+    case "highlights": {
+      const { jobId } = data as ServerEvents["highlights"];
+      return { ...s, highlights: { ...s.highlights, [jobId]: (s.highlights[jobId] ?? 0) + 1 } };
     }
     case "folders": {
       const { folders, moved } = data as ServerEvents["folders"];
@@ -240,7 +251,7 @@ let lostTimer: ReturnType<typeof setTimeout> | undefined;
 let opened = false;
 let started: number | null = null;
 
-const EVENTS = ["snapshot", "job", "segment", "removed", "folders", "model"] as const;
+const EVENTS = ["snapshot", "job", "segment", "removed", "highlights", "folders", "model"] as const;
 
 function connect() {
   if (source || typeof EventSource === "undefined") return;

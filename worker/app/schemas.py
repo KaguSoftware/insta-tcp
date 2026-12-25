@@ -11,6 +11,8 @@ JobStatus = Literal[
 Translation = Literal["none", "queued", "running", "done", "error"]
 ModelName = Literal["transcribe", "translate"]
 Lang = Literal["original", "english"]
+TextLang = Literal["original", "english", "screen"]
+Note = Annotated[str, Field(max_length=5000)]
 
 
 class Wire(BaseModel):
@@ -25,7 +27,7 @@ class ApiError(Wire):
 
 class Job(Wire):
     id: str
-    kind: Literal["instagram", "file"]
+    kind: Literal["instagram", "youtube", "file"]
     url: str | None = None
     slides: int | None = None
     item_index: int | None = None
@@ -40,6 +42,12 @@ class Job(Wire):
     has_audio: bool = False
     media_key: str = "0"
     folder_id: str | None = None
+    pinned_at: str | None = None
+    used_at: str | None = None
+    note: str | None = None
+    screen: Translation = "none"
+    screen_progress: float | None = None
+    screen_error: ApiError | None = None
     language: str | None = None
     device: Literal["cuda", "cpu"] | None = None
     translation: Translation = "none"
@@ -68,11 +76,13 @@ class Transcript(Wire):
     language: str | None
     original: list[Segment]
     english: list[Segment] | None
+    screen: list[Segment] | None = None
 
 
 class CreateJobs(Wire):
     urls: list[str] = Field(min_length=1, max_length=50)
     again: bool = False
+    folder_id: str | None = None
 
 
 class Rejected(Wire):
@@ -129,6 +139,75 @@ class Stats(Wire):
     seconds: float
     last_week: int
     running: int
+    unsorted: int = 0
+    folders: dict[str, int] = {}
+
+
+class MarkJob(Wire):
+    """Only what is sent changes."""
+
+    pinned: bool | None = None
+    used: bool | None = None
+    note: Note | None = None
+
+
+class Batch(Wire):
+    ids: list[str] = Field(min_length=1, max_length=1000)
+    action: Literal["folder", "used", "delete", "restore"]
+    folder_id: str | None = None
+    used: bool | None = None
+
+
+class Changed(Wire):
+    jobs: list[Job]
+
+
+class Selection(Wire):
+    """Either ids or folder_id is sent; a folder_id of null means in no folder."""
+
+    ids: list[str] | None = Field(None, min_length=1, max_length=1000)
+    folder_id: str | None = None
+    inside: bool = False
+    used: bool | None = None
+
+
+class SelectionText(Wire):
+    text: str
+    count: int
+
+
+class Bundle(Wire):
+    path: str
+
+
+class NewHighlight(Wire):
+    lang: TextLang
+    segment: int = Field(ge=0)
+    start: int = Field(ge=0)
+    end_segment: int = Field(ge=0)
+    end: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=20000)
+    note: Note | None = None
+
+
+class Highlight(NewHighlight):
+    id: str
+    job_id: str
+    created_at: str
+
+
+class FoundHighlight(Highlight):
+    title: str | None = None
+    author: str | None = None
+
+
+class HighlightList(Wire):
+    highlights: list[FoundHighlight]
+    total: int
+
+
+class ChangeHighlight(Wire):
+    note: Note | None
 
 
 class Models(Wire):

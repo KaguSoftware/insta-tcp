@@ -122,7 +122,7 @@ export const folderItem = (job: Job): MenuItem => ({
   label: job.folderId ? "Move to folder" : "Add to folder",
   icon: "folder",
   opens: true,
-  onSelect: () => set({ folderPanel: { mode: "put", job } }),
+  onSelect: () => set({ folderPanel: { mode: "put", jobs: [job] } }),
 });
 
 /** What can be done with an entry, the same in every view. */

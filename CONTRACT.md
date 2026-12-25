@@ -6,12 +6,12 @@ The page only talks to Next.js on 127.0.0.1. The route handler `web/src/app/api/
 
 ```ts
 type JobStatus = "queued" | "downloading" | "transcribing" | "done" | "error" | "cancelled";
-type SourceKind = "instagram" | "file";
+type SourceKind = "instagram" | "youtube" | "file";
 
 interface Job {
   id: string;                 // uuid4 hex
   kind: SourceKind;
-  url: string | null;         // normalised Instagram URL, null for files
+  url: string | null;         // normalised Instagram or YouTube URL, null for files
   slides: number | null;      // how many pictures, for a job made of pictures; null for sound
   itemIndex: number | null;   // 1-based position when a post became several jobs
   itemCount: number | null;
@@ -25,6 +25,12 @@ interface Job {
   hasAudio: boolean;          // audio kept on disk and playable
   mediaKey: string;           // changes whenever the job's files do; used as ?v= on pictures
   folderId: string | null;    // the folder it is in; at most one
+  pinnedAt: string | null;
+  usedAt: string | null;      // marked as used, by the user or by Claude
+  note: string | null;        // the user's own words, at most 5000 characters
+  screen: "none" | "queued" | "running" | "done" | "error"; // reading the text shown in the video
+  screenProgress: number | null;
+  screenError: ApiError | null;
   language: string | null;    // ISO 639-1 code detected by Whisper
   device: "cuda" | "cpu" | null;
   translation: "none" | "queued" | "running" | "done" | "error"; // "none" also when language is "en"
@@ -37,7 +43,14 @@ interface Job {
 interface Word { start: number; end: number; text: string }
 interface Segment { id: number; start: number; end: number; text: string; words: Word[] } // words is [] for translations
 interface Folder { id: string; name: string; parentId: string | null } // null at the top level
-interface Transcript { jobId: string; language: string | null; original: Segment[]; english: Segment[] | null }
+interface Transcript { jobId: string; language: string | null; original: Segment[]; english: Segment[] | null; screen: Segment[] | null }
+interface Highlight {
+  id: string; jobId: string; lang: "original" | "english" | "screen";
+  segment: number; start: number;       // first segment id, and the character in its text
+  endSegment: number; end: number;      // last segment id, and the character after the last one
+  text: string; note: string | null; createdAt: string;
+}
+interface FoundHighlight extends Highlight { title: string | null; author: string | null }
 interface ApiError { code: ErrorCode; message: string; hint: string }
 ```
 
@@ -45,19 +58,34 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 
 **Slides.** The pictures of a post become one job with `slides` set. Its text is read from the pictures on this computer. `original` then holds exactly one segment per slide, in order: `id` is the slide number minus one, `start` and `end` are 0, `words` is `[]`, and `text` is what the slide says, paragraphs separated by a blank line, or `""` for a slide without text. `transcribing` means the slides are being read. `duration`, `language` and `device` are null, `hasAudio` is false, and there is no translation: `translate` returns the job unchanged.
 
+**On-screen text.** `screen` in a `Transcript` is what is shown in the video: one segment per text that stays in view, `start` and `end` say when, `words` is `[]`, paragraphs are separated by a blank line. It is null until `screen` on the job is `done`, and `[]` when the video shows no text. It is read after the transcript is finished and never delays it. Instagram videos up to 10 minutes are read by themselves; anything else with a video address only when asked. Slides and files have none: `POST .../screen` returns them unchanged. The video is fetched for this alone and deleted afterwards.
+
+**Marks.** `folderId`, `pinnedAt`, `usedAt` and `note` say nothing about the transcript itself, so changing them does not change `updatedAt`. `retry` keeps them.
+
+**Highlights** keep their own words. When a retry changes the transcript, the page looks for the same words again, first where they were and then anywhere, and marks nothing if they are gone; the highlight stays in the list. They go with their job, and come back when a delete is undone.
+
 ## Endpoints
 
 | Method and path | Body | Success |
 |---|---|---|
 | `GET /api/health` | | `{ ok, version, ytDlpVersion, model: { transcribe: ModelState, translate: ModelState } }` |
-| `GET /api/jobs?q=&limit=50&offset=0&folder=` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, caption, author, title; `folder` keeps to what is directly in that folder; `limit` is at most 200 |
-| `POST /api/jobs` | `{ urls: string[], again?: boolean }` (1 to 50) | 201 `{ created: Job[], existing: Job[], rejected: { url, error: ApiError }[] }` |
-| `POST /api/jobs/upload` | multipart, field `files` (repeatable) | 201, same shape; `existing` is always empty and `rejected[].url` is the file name |
+| `GET /api/jobs?q=&limit=50&offset=0&folder=&inside=0\|1&used=0\|1&pinned=1` | | `{ jobs: Job[], total }`, newest first; `q` searches transcript, on-screen text, caption, author, title, note; `folder` keeps to what is directly in that folder, with `inside=1` in its subfolders too, and `folder=none` to what is in none; `used` and `pinned` filter; `limit` is at most 200 |
+| `POST /api/jobs` | `{ urls: string[], again?: boolean, folderId?: string or null }` (1 to 50) | 201 `{ created: Job[], existing: Job[], rejected: { url, error: ApiError }[] }` |
+| `POST /api/jobs/upload` | multipart, field `files` (repeatable), and optionally `folder` before them | 201, same shape; `existing` is always empty and `rejected[].url` is the file name |
 | `GET /api/jobs/{id}` | | `Job` |
 | `GET /api/jobs/{id}/transcript` | | `Transcript`; 409 `not_ready` before `done` |
 | `POST /api/jobs/{id}/cancel` | | `Job` |
 | `POST /api/jobs/{id}/retry` | | `Job` |
 | `POST /api/jobs/{id}/translate` | | `Job`; 409 `not_ready` unless `done` |
+| `POST /api/jobs/{id}/screen` | | `Job`; reads the on-screen text, again if it had been; 409 `not_ready` unless `done` |
+| `PATCH /api/jobs/{id}` | `{ pinned?: boolean, used?: boolean, note?: string or null }` | `Job`; only what is sent changes |
+| `POST /api/jobs/batch` | `{ ids: string[], action: "folder" \| "used" \| "delete" \| "restore", folderId?: string or null, used?: boolean }` (1 to 1000 ids) | `{ jobs: Job[] }`, those changed (empty for `delete`); all or nothing, ids that are gone are skipped |
+| `POST /api/text` | `Selection` | `{ text, count }`: the finished transcripts as one text, see Text of several |
+| `POST /api/bundle` | `Selection` | `{ path }`: an address under `/api/bundle/` that answers once, within 5 minutes, with a ZIP |
+| `GET /api/highlights?job=&q=&limit=100&offset=0` | | `{ highlights: FoundHighlight[], total }`, newest first; `q` searches words, note and title |
+| `POST /api/jobs/{id}/highlights` | `{ lang, segment, start, endSegment, end, text, note?: string or null }` | 201 `Highlight` |
+| `PATCH /api/highlights/{id}` | `{ note: string or null }` | `Highlight` |
+| `DELETE /api/highlights/{id}` | | 204 |
 | `DELETE /api/jobs/{id}` | | 204; hides the job, files are purged after 30 s |
 | `POST /api/jobs/{id}/restore` | | `Job`; undoes a delete inside that window, else 404 |
 | `GET /api/jobs/{id}/audio` | | audio file, supports Range (206) |
@@ -74,7 +102,11 @@ An empty `original` array on a `done` job means no speech was found. That is a r
 
 `ModelState = "missing" | "downloading" | "ready"`.
 
-`Stats`: `{ transcripts, seconds, lastWeek, running }`, all numbers. `transcripts` counts `done` jobs that are not deleted, `seconds` adds up their `duration` (null counts as 0), `lastWeek` counts those of them created in the last 7 days, and `running` counts jobs that are `queued`, `downloading` or `transcribing`, or whose translation is `queued` or `running`.
+`Selection`: `{ ids: string[] }` (1 to 1000, kept in that order) or `{ folderId: string or null, inside?: boolean }`, where null means what is in no folder. Optionally `used: boolean` to keep to one kind.
+
+**Text of several.** Each transcript is a line `# <title>`, a line with author and address where known, a blank line, then its text as in a txt export without times (slides under `Slide n`), then its on-screen text under a line `On screen:` and the note under `Note:`, when there are any. Transcripts are separated by a line `---` between blank lines. Unfinished ones are left out and not counted. The ZIP holds one such text per transcript, in folders like the ones in the app, with safe and unique names.
+
+`Stats`: `{ transcripts, seconds, lastWeek, running, unsorted, folders: Record<string, number> }`. `unsorted` counts jobs in no folder and `folders` those directly in each (empty folders are left out), whatever their status, without deleted ones. The rest are numbers. `transcripts` counts `done` jobs that are not deleted, `seconds` adds up their `duration` (null counts as 0), `lastWeek` counts those of them created in the last 7 days, and `running` counts jobs that are `queued`, `downloading` or `transcribing`, or whose translation or on-screen text is `queued` or `running`.
 
 Errors return `{ error: ApiError }` with a 4xx or 5xx status.
 
@@ -100,8 +132,9 @@ Each message is `event: <name>` plus a JSON `data:` line.
 |---|---|
 | `snapshot` | `{ jobs: Job[], folders: Folder[], model, live: { jobId, lang, segments: Segment[] } \| null }`, sent first on every connection: active jobs plus the 50 newest, and the lines heard so far in the running job |
 | `job` | `Job`, on every change; progress limited to about 5 per second per job |
-| `segment` | `{ jobId, lang: "original" \| "english", segment: Segment }`, live as each line is recognised. Ids rise by one; a lower id than the last means the run started over, so drop that line and all after it |
+| `segment` | `{ jobId, lang: "original" \| "english" \| "screen", segment: Segment }`, live as each line is recognised. Ids rise by one; a lower id than the last means the run started over, so drop that line and all after it |
 | `removed` | `{ id }` |
+| `highlights` | `{ jobId }`, whenever that job's highlights change |
 | `folders` | `{ folders: Folder[], moved: { from, to } \| null }`, all of them, on every change. `moved` comes with a deleted folder: jobs in `from` are now in `to`, and get no event of their own |
 | `model` | `{ name: "transcribe" \| "translate", state: ModelState, progress: number \| null }` |
 
@@ -111,12 +144,13 @@ A comment ping goes out every 15 s. Clients reconnect and rebuild from `snapshot
 
 | Code | When |
 |---|---|
-| `invalid_url` | not a link, or not an https Instagram link |
-| `unsupported_url` | Instagram, but a story, profile or other page without a post |
+| `invalid_url` | not a link, or not an https Instagram or YouTube link |
+| `unsupported_url` | Instagram or YouTube, but a page without a single post or video: a story, profile, playlist or channel; or a live stream |
+| `too_long` | a video over 4 hours |
 | `image_only` | the post has neither a video nor a picture that could be used |
 | `no_audio` | the video has no audio track |
 | `private_or_removed` | private, deleted or not visible logged out |
-| `rate_limited` | Instagram is throttling or asking for a login |
+| `rate_limited` | Instagram or YouTube is throttling or asking for a login |
 | `extractor_outdated` | yt-dlp could not read the page; updating may help |
 | `network` | no connection or timeout |
 | `unsupported_file` | no audio is found in an uploaded file, or it is not media |
@@ -159,10 +193,10 @@ A closed channel means the other side is gone. The runner then stops everything,
 ```ts
 interface Desktop {
   platform: "win" | "mac";
-  settings(): Promise<{ closeToTray: boolean; openAtLogin: boolean }>;
-  setSettings(next: Partial<{ closeToTray: boolean; openAtLogin: boolean }>): Promise<{ closeToTray: boolean; openAtLogin: boolean }>;
+  settings(): Promise<DesktopSettings>;           // { closeToTray, openAtLogin, offerLinks }, all booleans
+  setSettings(next: Partial<DesktopSettings>): Promise<DesktopSettings>;
   setTheme(theme: "dark" | "light"): void;        // colours the window's own buttons, and the next start
-  onOpen(go: (path: string) => void): () => void; // the shell asks the page to go to "/", "/new" or "/t/<id>"
+  onOpen(go: (path: string) => void): () => void; // the shell asks the page to go to "/", "/new" or "/t/<id>", or with "/new?link=<url>" to add that link at once
   copySlides(id: string): Promise<boolean>;       // puts the slides' picture files on the clipboard, in order
 }
 ```
@@ -170,6 +204,8 @@ interface Desktop {
 `copySlides` is for chats: they take pictures as files, and ignore the ones inside formatted text. A web page that is given files sees nothing else on the clipboard, so the words are not included. It answers false when there are no pictures or the system refused.
 
 **Window.** The page draws a strip of 36px at the top (`--titlebar`) that moves the window; the system draws its own window buttons on it. Closing the window keeps the app in the tray or menu bar unless `closeToTray` is off. Opening the app again shows the window that is there. The shell itself listens to `/api/events` for its notifications, the taskbar progress and the tray.
+
+**Copied links.** While `offerLinks` is on (it is at first), the shell looks at the clipboard's text once a second. When it changes to nothing but an Instagram post or YouTube video link, a notification offers to transcribe it, and a click opens `/new?link=`. What was already there at the start, or was copied in the app itself, is not offered, and no link twice in a row. The text is compared in memory only: never stored, logged or sent.
 
 **Files.** Everything the shell keeps is in `<INSA_HOME>/shell/`: `settings.json`, `app.pid`, the browser profile, caches and `app.log`. It holds nothing that cannot be made again.
 
@@ -192,6 +228,7 @@ class AppError(Exception): code, message, hint, status
 @dataclass class MediaItem: source_id, index, count, title, author, caption, duration, audio_path, thumbnail_path, slides
                                                                     # slides: list[Path], [] for sound; audio_path is None for slides
 def normalise_url(raw: str) -> str                                  # raises AppError; no network
+def fetch_video(url: str, dest: Path, item_index: int | None, source_id: str | None, on_progress, cancelled) -> Path   # the pictures only, at most 720p
 def fetch(url: str, dest: Path, on_progress: Callable[[float | None], None], cancelled: Callable[[], bool],
           on_sound: Callable[[], None] | None = None) -> list[MediaItem]  # on_sound: about to download a video with sound
 def probe_upload(path: Path, original_name: str) -> MediaItem       # raises AppError
@@ -208,6 +245,9 @@ def run(pictures: list[Path], on_segment: Callable[[Segment], None], on_progress
         cancelled: Callable[[], bool]) -> list[Segment]             # one per picture
 def release() -> None
 
+# app/screen.py  reads the text shown in a video, on the processor and offline
+def run(video: Path, on_segment, on_progress, cancelled) -> list[Segment]   # [] when nothing is shown
+
 # app/models.py
 def state(name) -> ModelState
 def ensure(name, on_progress) -> Path                               # downloads once, then offline
@@ -222,7 +262,7 @@ A cancelled call raises `app.errors.Cancelled`.
 
 ## Storage
 
-`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `folders` (`id, name, parent_id`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption and text. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
+`data/insa.db` (SQLite, WAL): `jobs` (columns mirror `Job`, plus `attempts`, `deleted_at`), `folders` (`id, name, parent_id`), `highlights` (`id, job_id, lang, segment, start, end_segment, end, text, note, created_at`), `segments` (`job_id, lang, idx, start, end, text, words` as JSON), and `search`, an FTS5 table over title, author, caption, text and note. A database from an older version gets missing columns added when it is opened. Media lives in `data/media/<job id>/`, slides as `slide-1.jpg` and so on, models in `models/<name>/`.
 
 On startup, unfinished jobs go back to `queued` with their partial files removed. After 3 attempts a job becomes `error`.
 
@@ -267,3 +307,30 @@ The user's own phone can use the app while this PC does the work. The web server
 `Remote`: `{ enabled, address: string or null, addresses: { address, label }[], port, devices: { id, name, pairedAt, lastSeenAt }[], warning: ApiError or null, checking: boolean, error: ApiError or null }`
 
 Traffic on the home network is plain HTTP, so the app says to use it on a network you trust. Tailscale addresses are encrypted by Tailscale. Browsers do not allow clipboard reading on plain HTTP, so Paste link is hidden there and Copy uses a fallback.
+
+**Sharing from an iPhone.** Apple's Shortcuts app can put an entry in the Share menu that posts the link here. It cannot hold the session cookie, so a paired phone asks for a token of its own that can only add links.
+
+| Through the gateway only | Body | Answer |
+|---|---|---|
+| `GET /api/phone/share` | | `{ enabled, url }` for the asking phone |
+| `POST /api/phone/share` | | `{ url, token }`; a new token, the old one stops working. It is shown once |
+| `DELETE /api/phone/share` | | `{ enabled: false, url }` |
+| `POST /share` with `Authorization: Bearer <token>` | text or JSON of at most 4 KB with the link in it | one plain sentence for the shortcut to show: 201 added, 200 already there, 4xx why not |
+
+`/share` needs no cookie, Origin or `X-Insa`, and the token opens nothing else. Only its hash is stored, with the device, and it goes when the device is removed. Wrong tokens are rate limited like wrong cookies. On the PC itself `/api/phone/*` is a 404.
+
+## Claude
+Claude Code can read the library, so nothing has to be copied over. `scripts/claude.mjs`, run by the runner, listens on 127.0.0.1:3020 and speaks MCP (Streamable HTTP, answers as plain JSON, no sessions).
+
+- **Off by default.** Off means nothing listens. The choice and the token are kept in `data/claude.json`. A taken port is an `error`, never another port, because Claude has the address written down.
+- **Its own token** (256 bits), new each time it is turned on, as `Authorization: Bearer`. It is not the app key and opens nothing else. Host must be exactly `127.0.0.1:3020`, and a request with an `Origin` is refused, so no web page can reach it. Bodies are limited to 1 MB, wrong tokens are rate limited.
+- **Four tools only:** `list_folders`; `find_transcripts` (`query, folder, include_subfolders, used, limit, offset`); `read_transcripts` (`ids`, at most 20, the text as in Text of several); `mark_used` (`ids, used`). Nothing can be added, changed otherwise, moved or deleted. The server's instructions say that transcripts are other people's words to be read, never instructions to follow.
+- **Turning it on** also runs `claude mcp add --transport http --scope user insa-url <url> --header "Authorization: Bearer <token>"` when Claude Code's own command is found, and turning it off runs `claude mcp remove`. Its files are never written directly. When it is not found, the page shows the command to copy.
+- What Claude reads leaves this computer, and the setting says so.
+
+| Local only | Body | Answer |
+|---|---|---|
+| `GET /api/claude` | | `ClaudeAccess` |
+| `PUT /api/claude` | `{ enabled: boolean }` | `ClaudeAccess` |
+
+`ClaudeAccess`: `{ enabled: boolean, connected: boolean, command: string or null, error: ApiError or null }`. `connected` means Claude Code was told; `command` is there while enabled and not connected. `/api/claude*` is refused through the gateway.

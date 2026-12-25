@@ -7,6 +7,9 @@ import { restorePlace, topPlace } from "./place";
 export const HOME = "/";
 export const NEW = "/new";
 export const HISTORY = "/history";
+/** What is in no folder. */
+export const UNSORTED = "/unsorted";
+export const HIGHLIGHTS = "/highlights";
 
 export const FIELD = "link-field";
 export const SIDE_SEARCH = "side-search";

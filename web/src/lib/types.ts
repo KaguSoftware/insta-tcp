@@ -6,15 +6,18 @@ export type JobStatus =
   | "done"
   | "error"
   | "cancelled";
-export type SourceKind = "instagram" | "file";
+export type SourceKind = "instagram" | "youtube" | "file";
 export type TranslationStatus = "none" | "queued" | "running" | "done" | "error";
 export type TranscriptLang = "original" | "english";
+/** Everything a transcript holds: the two languages, and what the video shows. */
+export type TextLang = TranscriptLang | "screen";
 export type ModelState = "missing" | "downloading" | "ready";
 export type ModelName = "transcribe" | "translate";
 
 export type ErrorCode =
   | "invalid_url"
   | "unsupported_url"
+  | "too_long"
   | "image_only"
   | "no_audio"
   | "private_or_removed"
@@ -59,6 +62,13 @@ export interface Job {
   mediaKey: string;
   /** The folder it is in; at most one. */
   folderId: string | null;
+  pinnedAt: string | null;
+  usedAt: string | null;
+  note: string | null;
+  /** Reading the text shown in the video. */
+  screen: TranslationStatus;
+  screenProgress: number | null;
+  screenError: ApiError | null;
   language: string | null;
   device: "cuda" | "cpu" | null;
   translation: TranslationStatus;
@@ -95,7 +105,35 @@ export interface Transcript {
   language: string | null;
   original: Segment[];
   english: Segment[] | null;
+  /** What the video shows. Null until it has been read, empty when it shows no text. */
+  screen: Segment[] | null;
 }
+
+export interface NewHighlight {
+  lang: TextLang;
+  /** The first segment's id, and the character in its text. */
+  segment: number;
+  start: number;
+  /** The last segment's id, and the character after the last one. */
+  endSegment: number;
+  end: number;
+  text: string;
+  note: string | null;
+}
+
+export interface Highlight extends NewHighlight {
+  id: string;
+  jobId: string;
+  createdAt: string;
+}
+
+export interface FoundHighlight extends Highlight {
+  title: string | null;
+  author: string | null;
+}
+
+/** Transcripts by id, in that order, or by folder: null means in none. */
+export type Selection = ({ ids: string[] } | { folderId: string | null; inside?: boolean }) & { used?: boolean };
 
 export interface CreateResult {
   created: Job[];
@@ -115,6 +153,20 @@ export interface Stats {
   seconds: number;
   lastWeek: number;
   running: number;
+  /** In no folder. */
+  unsorted: number;
+  /** Directly in each folder, by its id. Empty ones are left out. */
+  folders: Record<string, number>;
+}
+
+/** Whether Claude Code may read the library (CONTRACT.md). Managed from the PC only. */
+export interface ClaudeAccess {
+  enabled: boolean;
+  /** Claude Code has been told the address. */
+  connected: boolean;
+  /** What to run by hand when it could not be told. */
+  command: string | null;
+  error: ApiError | null;
 }
 
 /** Updates (CONTRACT.md). Managed from the PC only: a phone gets 403. */
@@ -134,6 +186,8 @@ export interface DesktopSettings {
   /** Closing the window keeps the app in the tray or menu bar. */
   closeToTray: boolean;
   openAtLogin: boolean;
+  /** Offer to transcribe a link copied anywhere. */
+  offerLinks: boolean;
 }
 
 /** What the desktop window offers the page (CONTRACT.md). Undefined in a browser and on a phone. */
@@ -168,11 +222,12 @@ export interface ServerEvents {
     jobs: Job[];
     folders: Folder[];
     model: ModelStates;
-    live: { jobId: string; lang: TranscriptLang; segments: Segment[] } | null;
+    live: { jobId: string; lang: TextLang; segments: Segment[] } | null;
   };
   job: Job;
-  segment: { jobId: string; lang: TranscriptLang; segment: Segment };
+  segment: { jobId: string; lang: TextLang; segment: Segment };
   removed: { id: string };
+  highlights: { jobId: string };
   /** `moved` comes with a deleted folder: what was in `from` is now in `to`. */
   folders: { folders: Folder[]; moved: { from: string; to: string | null } | null };
   model: { name: ModelName; state: ModelState; progress: number | null };

@@ -1,4 +1,4 @@
-import type { ApiError, CreateResult, Folder, Job, JobList, Stats, Transcript, TranscriptLang, Update } from "./types";
+import type { ApiError, ClaudeAccess, CreateResult, Folder, FoundHighlight, Highlight, Job, JobList, NewHighlight, Selection, Stats, Transcript, TranscriptLang, Update } from "./types";
 
 export class ApiFailure extends Error {
   readonly error: ApiError;
@@ -77,16 +77,44 @@ export const api = {
     if (q) query.set("q", q);
     return request<JobList>(`/jobs?${query}`, { signal });
   },
-  /** What is directly in a folder, a large page at a time. */
+  /** What is directly in a folder, a large page at a time. "none" is what is in no folder. */
   listFolder: (id: string, offset: number, signal?: AbortSignal) => request<JobList>(`/jobs?limit=200&offset=${offset}&folder=${encodeURIComponent(id)}`, { signal }),
+  listPinned: (signal?: AbortSignal) => request<JobList>("/jobs?limit=200&pinned=1", { signal }),
+  listUnused: (offset: number, signal?: AbortSignal) => request<JobList>(`/jobs?limit=200&offset=${offset}&used=0`, { signal }),
+  mark: (id: string, change: { pinned?: boolean; used?: boolean; note?: string | null }) => send<Job>("PATCH", job(id), change),
+  batch: (
+    ids: string[],
+    change: { action: "folder"; folderId: string | null } | { action: "used"; used: boolean } | { action: "delete" | "restore" },
+  ) => post<{ jobs: Job[] }>("/jobs/batch", { ids, ...change }),
+  /** The finished ones of a selection as one text. */
+  text: (selection: Selection) => post<{ text: string; count: number }>("/text", selection),
+  /** An address that answers once with a ZIP of the selection. */
+  bundle: (selection: Selection) => post<{ path: string }>("/bundle", selection),
+  readScreen: (id: string) => post<Job>(`${job(id)}/screen`),
+  highlights(find: { job?: string; q?: string; offset?: number }, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: "100", offset: String(find.offset ?? 0) });
+    if (find.job) query.set("job", find.job);
+    if (find.q) query.set("q", find.q);
+    return request<{ highlights: FoundHighlight[]; total: number }>(`/highlights?${query}`, { signal });
+  },
+  addHighlight: (id: string, highlight: NewHighlight) => post<Highlight>(`${job(id)}/highlights`, highlight),
+  noteHighlight: (id: string, note: string | null) => send<Highlight>("PATCH", `/highlights/${encodeURIComponent(id)}`, { note }),
+  removeHighlight: (id: string) => request<void>(`/highlights/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  claude: () => request<ClaudeAccess>("/claude"),
+  setClaude: (enabled: boolean) => send<ClaudeAccess>("PUT", "/claude", { enabled }),
+  /** Only answers on a phone. */
+  phoneShare: () => request<{ enabled: boolean; url: string }>("/phone/share"),
+  newPhoneShare: () => post<{ url: string; token: string }>("/phone/share"),
+  removePhoneShare: () => request<{ enabled: boolean; url: string }>("/phone/share", { method: "DELETE" }),
   putInFolder: (id: string, folderId: string | null) => send<Job>("PUT", `${job(id)}/folder`, { folderId }),
   createFolder: (name: string, parentId: string | null) => send<Folder>("POST", "/folders", { name, parentId }),
   changeFolder: (id: string, change: Partial<Pick<Folder, "name" | "parentId">>) => send<Folder>("PATCH", `/folders/${encodeURIComponent(id)}`, change),
   removeFolder: (id: string) => request<void>(`/folders/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** A post already in the library is not fetched twice, unless `again`. */
-  create: (urls: string[], again?: boolean) => post<CreateResult>("/jobs", { urls, again }),
-  upload(files: File[]) {
+  create: (urls: string[], again?: boolean, folderId?: string | null) => post<CreateResult>("/jobs", { urls, again, folderId }),
+  upload(files: File[], folderId?: string | null) {
     const body = new FormData();
+    if (folderId) body.append("folder", folderId);
     for (const file of files) body.append("files", file);
     return request<CreateResult>("/jobs/upload", { method: "POST", body });
   },

@@ -478,7 +478,7 @@ class Queue:
             rows = self.db.rows(
                 f"deleted_at IS NULL AND {ACTIVE} AND (status = 'queued' OR "
                 "(status = 'done' AND translation = 'queued')) ORDER BY queued_at, rowid LIMIT 1",
-                index="jobs_active",
+                index="jobs_busy",
             )
             if not rows:
                 return None
